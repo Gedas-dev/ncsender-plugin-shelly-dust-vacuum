@@ -10,6 +10,14 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
 - **Main-screen switch** for each, which also shows when it runs.
 
+> [!WARNING]
+> **Check the amps before you wire anything.** A Shelly relay can only switch so much current:
+>
+> - **Shelly 1 Gen3:** up to 16 A at 240 V AC
+> - **Shelly 1 Mini Gen3:** up to 8 A at 240 V AC (2000 W)
+>
+> Read the amps (A) on the rating plate of your dust extractor or pump, or divide its watts by your mains voltage (1500 W ÷ 230 V ≈ 6.5 A). A motor draws several times that for a moment when it starts, so leave a wide margin. If your machine is close to the relay's limit or over it, or runs on 3-phase, let the Shelly switch a **contactor** and the contactor switch the machine. An overloaded relay overheats, or its contacts weld shut and the machine can't be switched off any more. Other Shelly models have their own limit: look it up in the device's data sheet. If you are not sure, ask an electrician.
+
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
 ![The plugin window: one tab for the dust extractor, one for the vacuum pump](docs/window.png)
@@ -37,7 +45,7 @@ No wall switch is needed: the SW terminal stays empty.
 
 - Needs ncSender 2.0.225 or newer.
 - Authentication must be off on the Shelly (it is off out of the box).
-- For a motor, let the Shelly switch a contactor, not the motor itself.
+- The relay must suit your machine's current: see the warning at the top.
 - Tested on the author's machine with real Shelly relays, and by automated tests against a simulated ncSender. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
