@@ -4,7 +4,7 @@
 
 **Version 0.4.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
-> **Beta branch.** This is 0.5.0-beta.1, a test version that adds **mist coolant** and **laser air assist** as a third and fourth device. It has only been tested against a simulated ncSender so far. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.4.0.
+> **Beta branch.** This is 0.5.0-beta.2, a test version that adds **mist coolant** and **laser air assist** as a third and fourth device. It has only been tested against a simulated ncSender so far. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.4.0.
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 
@@ -34,6 +34,8 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
 ![The plugin window: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
+
+![The plugin window in the 0.5 beta, with tabs for mist coolant and air assist](docs/window-mist-air.png)
 
 #### Install
 

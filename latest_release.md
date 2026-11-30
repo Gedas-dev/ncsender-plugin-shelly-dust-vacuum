@@ -17,4 +17,4 @@ This is a **test version**. The stable version is [0.4.0](https://github.com/Ged
 - Going back: install the 0.4.0 zip over this one. Your settings stay
 
 ### 📦 Install
-Download `com.community.shellydustextractor_v0.5.0-beta.1.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
+Download `com.community.shellydustextractor_v0.5.0-beta.2.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
