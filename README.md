@@ -4,30 +4,40 @@
 
 **Version 0.3.2** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
-> **Beta branch.** This is 0.4.0-beta.3, a test version. With ncSender 2.0.246 / Pro 2.0.347 or newer the main-screen switches are outputs of the plugin's own, so no controller output is borrowed, and you set them up in the plugin window. It also adds three safety options (all off by default): a timer that switches the extractor off if ncSender stops, a job pause if a device stops running, and a check of the vacuum pump when a job starts. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.3.2.
+> **Beta branch.** This is 0.4.0-beta.3, a test version. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.3.2.
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
-- **Main-screen switch** for each, which also shows when it runs.
+- **A real ncSender switch** for each, on the main screen and the pendant. It shows the Shelly's real state and borrows no controller output.
+- **Safety options:** the extractor switches itself off if ncSender stops, and a job is paused if a device isn't running.
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window: one tab for the dust extractor, one for the vacuum pump](docs/window.png)
+![The plugin window: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
 
 #### Install
 
-1. Download the zip from the [latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest). In ncSender open **Settings → Plugins → Install Plugin** and choose it. Do not unzip it.
+1. Download the zip from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases). In ncSender open **Settings → Plugins → Install Plugin** and choose it. Do not unzip it.
 2. Open **Dust & Vacuum**. On each tab type that Shelly's IP address, press **Test**, then **Save**.
 3. Press **On** and **Off** on each tab to check the wiring.
 
 #### Main-screen switches
 
-1. In the plugin window, pick a spare controller output for each device (for example P0 and P1) and **Save**.
-2. In ncSender open **Settings → Auxiliary I/O → Add Output**, name it, and choose the same output (*M64 P0*, *M64 P1*).
+On each tab turn on **Switch on the main screen**, give it a name, and **Save**. The switch appears on the main screen and the pendant. **Hold for 1 second to switch** guards against a stray tap, which is worth having for the vacuum pump.
 
-Use outputs with nothing wired to them: the plugin turns them on by itself.
+This needs ncSender 2.0.246 (Pro 2.0.347) or newer. On an older ncSender the window offers a spare controller output (*M64 Pn*) for the switch instead.
+
+In a macro or a program, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump` for the vacuum pump.
+
+#### Safety
+
+All three are off until you turn them on.
+
+- **Switch off by itself if ncSender stops** (dust extractor): the Shelly gets a 90-second timer that ncSender keeps renewing. If ncSender or its computer stops, the extractor switches off by itself.
+- **Pause the job if it stops running:** a feed hold and a notice if a device doesn't start, or goes off while a job is cutting.
+- **When a job starts** (a device you switch yourself): a notice, or a paused job, if it is off.
 
 #### Wiring
 
@@ -37,7 +47,7 @@ No wall switch is needed: the SW terminal stays empty.
 
 #### Good to know
 
-- Needs ncSender 2.0.225 or newer.
+- Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
 - Authentication must be off on the Shelly (it is off out of the box).
 - For a motor, let the Shelly switch a contactor, not the motor itself.
 - Tested on the author's machine with real Shelly relays, and by automated tests against a simulated ncSender. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
