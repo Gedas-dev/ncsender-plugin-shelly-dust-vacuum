@@ -34,13 +34,17 @@
  *  - "needed": when a job starts, a device that is switched by hand (the
  *    vacuum pump) is checked: a notice, or a paused job, if it is off.
  *
- * The main-screen switch (optional, one per device): ncSender's Auxiliary I/O
- * switches are controller outputs (M64 Pn on, M65 Pn off). Give a device a
- * spare output and add a switch for it in Settings > Auxiliary I/O: flipping
- * the switch sends M64/M65 Pn, which this file sees and passes on to the
- * Shelly; and when the device is switched any other way, this file sends
- * M64/M65 Pn itself so the switch shows it. The output is only a marker:
- * nothing needs to be wired to it.
+ * The main-screen switch, one per device:
+ *  - ncSender 2.0.246 (Pro 2.0.347) and newer: each device with an address is
+ *    registered as an output of its own (pluginContext.outputs). ncSender
+ *    lists it in Settings > Auxiliary Outputs; a switch added for it there
+ *    calls onSet here, and this file reports every change with setState, so
+ *    the switch shows the real state. No controller output is used.
+ *  - Older ncSender: the switches are controller outputs (M64 Pn on, M65 Pn
+ *    off). Give a device a spare output and add a switch for it: flipping it
+ *    sends M64/M65 Pn, which this file sees and passes on to the Shelly; and
+ *    when the device is switched any other way, this file sends M64/M65 Pn
+ *    itself so the switch shows it. The output is only a marker.
  *
  * onBeforeCommand only reads the commands. It returns them untouched and
  * never throws: a plugin that throws there stops the job.
@@ -71,8 +75,8 @@ var TRIGGERS = {
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
 // It must never stop by a timer either: no watchdog for it.
 var KINDS = [
-  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', enabled: true, timer: true },
-  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', enabled: false, timer: false }
+  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true },
+  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false }
 ];
 
 var DEFAULTS = {
@@ -85,6 +89,7 @@ function newDevice(kind) {
     key: kind.key,
     name: kind.name,
     title: kind.title,
+    label: kind.label,     // its name in ncSender's list of outputs
     autoByDefault: kind.enabled,
     canTimer: !!kind.timer,
     cfg: null,
@@ -123,6 +128,11 @@ function newDevice(kind) {
       shown: null,         // true / false, or null before anything is known (ncSender starts with it off)
       want: null,
       sentAt: 0
+    },
+    // The device as an output of ncSender's own (pluginContext.outputs).
+    out: {
+      registered: false,
+      shown: null          // what ncSender was last told it is
     },
     recent: [],            // [{ t, on, why }] newest first
     test: { state: 'idle', host: '', error: null, device: null }
@@ -225,6 +235,7 @@ function load() {
   try { if (hasHttp()) saved = pluginContext.storage.get(); } catch (e) { }
   var all = readSaved(saved);
   for (var i = 0; i < devices.length; i++) devices[i].cfg = all[devices[i].key];
+  syncOutputs();
 }
 
 /* ---------- reading G-code ---------- */
@@ -303,6 +314,70 @@ function warn(d, on, problem, s, wasOn) {
         'ncSender keeps trying for a minute or two.', { Problem: problem, Shelly: s.host });
     }
   } catch (e) { }
+}
+
+/* ---------- ncSender's own outputs ---------- */
+
+/** pluginContext.outputs, or null on an ncSender that doesn't have it yet. */
+function outputsApi() {
+  var h = host();
+  var o = h ? h.outputs : null;
+  return o && typeof o.register === 'function' && typeof o.setState === 'function' ? o : null;
+}
+
+/** The switch in ncSender was flipped (or its line came by in a macro or a program). */
+function setFromOutput(d, on) {
+  try {
+    load();
+    // Not switched: ncSender puts its switch back. A Check-mode run switches nothing.
+    if (!d.cfg.host || machineIs(serverState(), 'check')) return false;
+    // ncSender takes the output to be as asked once this returns.
+    d.out.shown = on;
+    if (on) startDevice(d, 'Switch in ncSender');
+    else stopNow(d, 'Switch in ncSender');
+    return true;
+  } catch (e) {
+    log('output ' + d.key + ': ' + (e && e.message ? e.message : e));
+    return false;
+  }
+}
+
+function setterFor(d) { return function (on) { return setFromOutput(d, !!on); }; }
+
+/** List every device that has an address with ncSender's outputs; take the others off the list. */
+function syncOutputs() {
+  var api = outputsApi();
+  if (!api) return;
+  for (var i = 0; i < devices.length; i++) {
+    var d = devices[i];
+    var wanted = !!(d.cfg && d.cfg.host);
+    try {
+      if (wanted && !d.out.registered) {
+        d.out.registered = api.register({ id: d.key, name: d.label, onSet: setterFor(d) }) !== false;
+        d.out.shown = false;       // a new output starts off; it is told if the device runs
+      } else if (!wanted && d.out.registered) {
+        if (typeof api.remove === 'function') api.remove(d.key);
+        d.out.registered = false;
+        d.out.shown = null;
+      }
+    } catch (e) { log('outputs: ' + (e && e.message ? e.message : e)); }
+  }
+}
+
+/** Tell ncSender what the device is doing now, however it was switched. */
+function syncOutput(d) {
+  var want = d.panel.want;
+  if (!d.out.registered || want === null || want === d.out.shown) return;
+  var api = outputsApi();
+  if (!api) return;
+  d.out.shown = want;
+  try { api.setState(d.key, want); } catch (e) { }
+}
+
+/** The line that switches a device's output on, for a macro: "(PLUGIN:<id>:out dust 1)". */
+function outputCommand(d) {
+  var api = outputsApi();
+  try { return api && d.out.registered && typeof api.command === 'function' ? String(api.command(d.key, true)) : null; } catch (e) { return null; }
 }
 
 /* ---------- safety: pausing a job ---------- */
@@ -692,6 +767,7 @@ function tick() {
     flush(d, now);
     poll(d, now);
     syncPanel(d, now, st);
+    syncOutput(d);
   }
 }
 
@@ -772,6 +848,7 @@ function saveSettings(raw) {
     // Another output, another switch: it starts off, and is told if the device is running.
     if (moved || repinned) { d.panel.shown = null; d.panel.want = moved ? null : d.relay.known; }
   }
+  syncOutputs();
   return null;
 }
 
@@ -789,6 +866,7 @@ function statusOf(d, now) {
       timer: d.relay.timer
     },
     canTimer: d.canTimer,
+    output: { registered: d.out.registered, name: d.label, command: outputCommand(d) },
     watchdog: {
       sec: WATCHDOG_SEC,
       armed: !!d.relay.armedAt,
@@ -803,7 +881,7 @@ function statusOf(d, now) {
 
 function status(saveError) {
   var now = Date.now();
-  var out = { version: 2, now: now, saveError: saveError || null, order: [], devices: {}, journal: journal };
+  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal };
   for (var i = 0; i < devices.length; i++) {
     out.order.push(devices[i].key);
     out.devices[devices[i].key] = statusOf(devices[i], now);

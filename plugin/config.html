@@ -154,7 +154,9 @@
       </div>
 
       <div class="sde-card">
-        <label class="sde-field" for="sde-pin">Switch on the main screen</label>
+        <b>Switch on the main screen</b>
+        <span class="sde-hint" id="sde-out-out" hidden></span>
+        <label class="sde-field" for="sde-pin" id="sde-pin-label" hidden>Old switch through a controller output</label>
         <select class="sde-input" id="sde-pin"></select>
         <span class="sde-hint" id="sde-pin-out"></span>
       </div>
@@ -189,7 +191,7 @@
   var savedAt = 0;
   var saveError = null;   // why the last Save was refused
   // The controller's outputs: how many, which have a switch already, which another plugin uses.
-  var ports = { count: 0, switches: {}, taken: {} };
+  var ports = { count: 0, switches: {}, taken: {}, lines: {} };
 
   function ask(body) {
     return fetch(URL_REQ, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -279,18 +281,20 @@
 
   function loadPorts() {
     return Promise.all([getJson('/api/server-state'), getJson('/api/settings'), getJson('/api/plugins')]).then(function (r) {
-      var next = { count: 0, switches: {}, taken: {} };
+      var next = { count: 0, switches: {}, taken: {}, lines: {} };
       next.count = (r[0] && r[0].machineState && r[0].machineState.outputPins) || 0;
       ((r[1] && r[1].auxOutputs) || []).forEach(function (o) {
         var m = /^\s*M64\s*P\s*(\d+)\s*$/i.exec((o && o.on) || '');
         if (m) next.switches[parseInt(m[1], 10)] = o.name || 'Output';
+        // A switch for one of ncSender's own outputs, by the line that switches it.
+        if (o && o.on && o.enabled !== false) next.lines[String(o.on).trim().toLowerCase()] = o.name || 'Output';
       });
       ports = next;
       var others = (Array.isArray(r[2]) ? r[2] : []).filter(function (p) { return p && p.enabled && p.id !== PLUGIN_ID; });
       return Promise.all(others.map(function (p) {
         return getJson('/api/plugins/' + encodeURIComponent(p.id) + '/settings').then(function (s) { scan(p.name || p.id, s); });
       }));
-    }).then(function () { if (forms) renderPins(); });
+    }).then(function () { if (forms) { renderPins(); renderOutput(); } });
   }
 
   // Who else has this output: another plugin, or this plugin's other device.
@@ -301,6 +305,29 @@
       if (other !== key && forms[other].panelPin === pin) return 'the ' + st.devices[other].title.toLowerCase();
     }
     return null;
+  }
+
+  // ncSender 2.0.246 (Pro 2.0.347) and newer list each device as an output of
+  // their own: the switch needs no controller output. The old way stays for
+  // older versions, and for a switch that was set up before.
+  function renderOutput() {
+    var d = st.devices[cur], f = forms[cur], w = words(cur), out = d.output || {}, modern = !!st.outputs;
+    var legacy = f.panelPin >= 0 || saved[cur].panelPin >= 0;
+    var c = 'sde-hint', msg = '';
+    if (modern) {
+      var name = out.name || w.switchName;
+      var sw = out.command ? ports.lines[out.command.toLowerCase()] : null;
+      if (!d.settings.host) msg = 'Save this Shelly\'s address first. ncSender then lists ' + w.it + ' as “' + name + '” in Settings → Auxiliary Outputs.';
+      else if (sw) { c += ' good'; msg = 'On the main screen as “' + sw + '”. It switches ' + w.it + ' and shows when it runs. No controller output is used.'; }
+      else if (legacy) msg = 'ncSender now lists ' + w.it + ' as an output of its own. In Settings → Auxiliary Outputs, edit your switch and choose “' + name + '” as its output. Then pick “No switch” below and Save: P' + Math.max(f.panelPin, saved[cur].panelPin) + ' is free again.';
+      else msg = 'In Settings → Auxiliary Outputs press Add Output and choose “' + name + '” as its output. That gives you an On / Off switch for ' + w.it + ' on the main screen. No controller output is used.';
+    }
+    $('sde-out-out').hidden = !modern;
+    cls($('sde-out-out'), c);
+    text($('sde-out-out'), msg);
+    // The old way is only shown where it is the only way, or still in use.
+    $('sde-pin-label').hidden = !(modern && legacy);
+    $('sde-pin').hidden = $('sde-pin-out').hidden = modern && !legacy;
   }
 
   function renderPins() {
@@ -316,10 +343,13 @@
     $('sde-pin').value = String(f.panelPin);
     var pin = f.panelPin, c = 'sde-hint', msg, w = words(cur), taken = pin >= 0 ? takenBy(pin, cur) : null;
     if (pin < 0) {
-      msg = ports.count ? 'Pick a spare controller output to get an On / Off switch for ' + w.it + ' on the main screen, next to your other outputs. Nothing has to be wired to it: ncSender only uses it as a marker.'
+      msg = st.outputs ? 'No controller output is used.'
+        : ports.count ? 'Pick a spare controller output to get an On / Off switch for ' + w.it + ' on the main screen, next to your other outputs. Nothing has to be wired to it: ncSender only uses it as a marker. From ncSender 2.0.246 (Pro 2.0.347) the switch needs no controller output at all.'
         : 'Connect the controller to see its outputs. A spare one gives you an On / Off switch on the main screen.';
     } else if (taken) {
       c += ' bad'; msg = 'P' + pin + ' is used by ' + taken + '. Pick another output: this plugin switches its output on by itself.';
+    } else if (st.outputs) {
+      msg = 'This is the old way: it borrows controller output P' + pin + '. Once your switch uses the new output, pick “No switch” here and Save.';
     } else if (ports.switches[pin]) {
       msg = 'On the main screen as “' + ports.switches[pin] + '”. It switches ' + w.it + ' and shows when it runs. Only keep this if nothing else is wired to P' + pin + '.';
     } else {
@@ -391,6 +421,7 @@
     }
     cls($('sde-auto-out'), 'sde-hint' + (cur === 'pump' && f.enabled ? ' bad' : ''));
     text($('sde-auto-out'), auto);
+    renderOutput();
 
     // Safety. The watchdog is not offered for a device that must not stop by a timer (the pump).
     var wd = d.watchdog || { sec: 90, armed: false, renewedSecAgo: null };
@@ -455,7 +486,7 @@
   });
 
   ['sde-host', 'sde-channel', 'sde-delay', 'sde-trigger', 'sde-pin', 'sde-needed'].forEach(function (id) {
-    var onEdit = function () { if (forms) { read(); saveError = null; if (id === 'sde-pin') renderPins(); renderSave(); } };
+    var onEdit = function () { if (forms) { read(); saveError = null; if (id === 'sde-pin') { renderPins(); renderOutput(); } renderSave(); } };
     $(id).addEventListener('input', onEdit);
     $(id).addEventListener('change', onEdit);
   });

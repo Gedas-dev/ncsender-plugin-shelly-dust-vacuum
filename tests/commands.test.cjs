@@ -29,6 +29,17 @@ function boot(saved, opts) {
     setInterval: (fn, ms) => { h.interval = { fn, ms }; return 1; },
     storage: { get: () => h.stored, set: (v) => { h.stored = JSON.parse(JSON.stringify(v)); return true; } }
   };
+  // ncSender 2.0.246 / Pro 2.0.347 and newer: outputs a plugin registers itself.
+  h.outs = {};             // id -> { name, onSet, on }
+  h.outCalls = [];         // every setState / remove, in order
+  if (opts.outputs) pluginContext.outputs = {
+    register: (o) => { h.outs[o.id] = { name: o.name, onSet: o.onSet, on: h.outs[o.id] ? h.outs[o.id].on : false }; return true; },
+    setState: (id, on) => { h.outCalls.push(id + '=' + on); if (h.outs[id]) h.outs[id].on = !!on; },
+    remove: (id) => { h.outCalls.push(id + ' removed'); delete h.outs[id]; },
+    command: (id, on) => '(PLUGIN:com.community.shellydustextractor:out ' + id + ' ' + (on === false ? 0 : 1) + ')'
+  };
+  // Like the host: after onSet returns, the output is as asked, unless it returned false.
+  h.flip = (id, on) => { const r = h.outs[id].onSet(on, {}); if (r !== false) h.outs[id].on = on; return r; };
   if (!opts.noHttp) pluginContext.http = {
     request: (call, done) => { h.requests.push({ url: call.url, timeoutMs: call.timeoutMs, done }); return true; }
   };
@@ -978,6 +989,147 @@ test('settings from 0.3 load unchanged, with every safety option off', () => {
   });
   h.send('M3'); h.answer();
   assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'exactly what 0.3 sent');
+});
+
+/* ---------- 0.4 beta 2: ncSender's own outputs (no controller pin) ---------- */
+
+const NEW = { outputs: true };
+const NOPIN = { version: 2, devices: {
+  dust: Object.assign({}, CFG, { offDelaySec: 0 }),
+  pump: Object.assign({}, CFG, { host: PUMP, enabled: false })
+} };
+
+test('outputs: each device with an address is listed with ncSender, under its own name', () => {
+  let h = boot(NOPIN, NEW);
+  h.advance(500);
+  assert.deepStrictEqual(Object.keys(h.outs).sort(), ['dust', 'pump']);
+  assert.strictEqual(h.outs.dust.name, 'Dust Extractor');
+  assert.strictEqual(h.outs.pump.name, 'Vacuum Pump');
+  const st = h.ask({});
+  assert.strictEqual(st.all.outputs, true);
+  assert.strictEqual(st.output.command, '(PLUGIN:com.community.shellydustextractor:out dust 1)');
+  // A device that isn't set up is not offered as a switch.
+  h = boot(CFG, NEW);
+  h.advance(500);
+  assert.deepStrictEqual(Object.keys(h.outs), ['dust']);
+  assert.strictEqual(h.ask({}, 'pump').output.registered, false);
+});
+
+test('outputs: giving the pump an address lists it; taking the address away removes it', () => {
+  const h = boot(CFG, NEW);
+  h.advance(500);
+  assert.strictEqual(h.ask({ action: 'save', settings: { pump: Object.assign({}, CFG, { host: PUMP, enabled: false }) } }).saveError, null);
+  assert.deepStrictEqual(Object.keys(h.outs).sort(), ['dust', 'pump']);
+  h.ask({ action: 'save', settings: { pump: Object.assign({}, CFG, { host: '', enabled: false }) } });
+  assert.deepStrictEqual(Object.keys(h.outs), ['dust']);
+  assert.ok(h.outCalls.indexOf('pump removed') >= 0);
+});
+
+test('outputs: the switch in ncSender switches the Shelly, at once both ways, and no M64 / M65 is sent', () => {
+  const h = boot(NOPIN, NEW);
+  h.advance(500); h.answer();
+  assert.notStrictEqual(h.flip('dust', true), false);
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+  h.answer();
+  assert.strictEqual(h.ask({}).recent[0].why, 'Switch in ncSender');
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  h.flip('dust', false);
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true', 'id=0&on=false'], 'no waiting for the machine');
+  h.answer();
+  h.flip('pump', true); h.answer();
+  assert.deepStrictEqual(h.sets(PUMP), ['id=0&on=true']);
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, [], 'nothing goes to the controller');
+  assert.deepStrictEqual(h.outCalls, [], 'ncSender already has it right: nothing to report');
+});
+
+test('outputs: the switch follows the device when it is switched any other way', () => {
+  const h = boot(NOPIN, NEW);
+  h.advance(500); h.answer();
+  h.send('M3 S18000'); h.answer(); h.advance(500);            // by the spindle
+  assert.strictEqual(h.outs.dust.on, true);
+  h.send('M5'); for (let i = 0; i < 8; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.outs.dust.on, false);
+  h.ask({ action: 'on' }, 'pump'); h.answer(); h.advance(500); // in the window
+  assert.strictEqual(h.outs.pump.on, true);
+  h.outputs[PUMP] = false;                                     // at the wall, in the Shelly app
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.outs.pump.on, false);
+  h.outputs[DUST] = true;
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.outs.dust.on, true);
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('outputs: a device already running when ncSender starts shows as on', () => {
+  const h = boot(NOPIN, NEW);
+  h.outputs[PUMP] = true;
+  for (let i = 0; i < 4; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.outs.pump.on, true);
+  assert.strictEqual(h.outs.dust.on, false);
+});
+
+test('outputs: a Shelly that never switches on puts the switch back to off', () => {
+  const h = boot(NOPIN, NEW);
+  h.advance(500); h.answer();
+  h.flip('dust', true);
+  for (let i = 0; i < 20; i++) { h.fail(null, DUST); h.advance(3000); }
+  assert.strictEqual(h.outs.dust.on, false);
+  assert.ok(h.outCalls.indexOf('dust=false') >= 0);
+});
+
+test('outputs: in Check mode the switch line switches nothing, and ncSender is told so', () => {
+  const h = boot(NOPIN, NEW);
+  h.advance(500); h.answer();
+  h.state.machineStatus = 'Check';
+  assert.strictEqual(h.flip('dust', true), false);
+  assert.deepStrictEqual(h.sets(), []);
+});
+
+test('outputs: switching off with the ncSender switch during a guarded job is not a fault', () => {
+  const cfg = JSON.parse(JSON.stringify(NOPIN)); cfg.devices.dust.guard = true;
+  const h = boot(cfg, NEW);
+  job(h); h.advance(500); h.answer();
+  h.send('M3'); h.answer();
+  h.flip('dust', false); h.answer();
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, []);
+  assert.strictEqual(h.notices.length, 0);
+});
+
+test('outputs: an old switch through a controller output keeps working beside the new one', () => {
+  const h = boot(BOTH, NEW);                    // dust on P0, pump on P1, as 0.3 saved them
+  h.advance(500); h.answer();
+  h.send('M64 P0'); h.answer(); h.advance(1000);
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+  assert.strictEqual(h.outs.dust.on, true, 'the new switch shows it too');
+  h.flip('dust', false); h.answer(); h.advance(1500);
+  assert.deepStrictEqual(h.sent, ['M65 P0'], 'and the old one is kept in step');
+});
+
+test('outputs: on an ncSender without them nothing changes, and the window is told', () => {
+  const h = boot(BOTH);
+  h.advance(500); h.answer();
+  const st = h.ask({});
+  assert.strictEqual(st.all.outputs, false);
+  assert.strictEqual(st.output.registered, false);
+  assert.strictEqual(st.output.command, null);
+  h.send('M64 P0'); h.answer();
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+});
+
+test('outputs: a host that throws from register or setState never stops the plugin', () => {
+  const h = boot(NOPIN, NEW);
+  h.sb.pluginContext.outputs.setState = () => { throw new Error('gone'); };
+  h.advance(500); h.answer();
+  h.send('M3'); h.answer();
+  for (let i = 0; i < 6; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+  const b = boot(NOPIN, { outputs: true });
+  b.sb.pluginContext.outputs.register = () => { throw new Error('no'); };
+  b.advance(500); b.answer();
+  b.send('M3'); b.answer();
+  assert.deepStrictEqual(b.sets(DUST), ['id=0&on=true']);
 });
 
 let failed = 0;
