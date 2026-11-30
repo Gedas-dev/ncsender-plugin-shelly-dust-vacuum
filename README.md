@@ -11,12 +11,20 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Main-screen switch** for each, which also shows when it runs.
 
 > [!WARNING]
-> **Check the amps before you wire anything.** A Shelly relay can only switch so much current:
+> **Check the amps before you wire anything.** A Shelly relay can only switch so much current, whatever your mains voltage:
 >
-> - **Shelly 1 Gen3:** up to 16 A at 240 V AC
-> - **Shelly 1 Mini Gen3:** up to 8 A at 240 V AC (2000 W)
+> - **Shelly 1 Gen3:** up to 16 A
+> - **Shelly 1 Mini Gen3:** up to 8 A
 >
-> Read the amps (A) on the rating plate of your dust extractor or pump, or divide its watts by your mains voltage (1500 W ÷ 230 V ≈ 6.5 A). A motor draws several times that for a moment when it starts, so leave a wide margin. If your machine is close to the relay's limit or over it, or runs on 3-phase, let the Shelly switch a **contactor** and the contactor switch the machine. An overloaded relay overheats, or its contacts weld shut and the machine can't be switched off any more. Other Shelly models have their own limit: look it up in the device's data sheet. If you are not sure, ask an electrician.
+> Read the amps (A) on the rating plate of your dust extractor or pump, or divide its watts by your mains voltage. On 120 V the same machine draws about twice the amps it does on 230 V, so a relay that is big enough in Europe can be too small in North America:
+>
+> | Machine | 230 V (Europe, most of the world) | 120 V (USA, Canada) |
+> |---|---|---|
+> | 750 W | 3.3 A | 6.3 A |
+> | 1500 W | 6.5 A | 12.5 A |
+> | 2200 W | 9.6 A | 18.3 A |
+>
+> A motor draws several times its rated amps for a moment when it starts, so leave a wide margin. Let the Shelly switch a **contactor**, and the contactor switch the machine, if the machine is close to the relay's limit or over it, runs on 3-phase, or is a 240 V machine in North America (it has two hot wires, and the Shelly switches only one). An overloaded relay overheats, or its contacts weld shut and the machine can't be switched off any more. Other Shelly models have their own limit: go by the label and data sheet of your device. If you are not sure, ask an electrician.
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
@@ -40,6 +48,8 @@ Use outputs with nothing wired to them: the plugin turns them on by itself.
 ![Wiring a Shelly 1 Gen3 and a Shelly 1 Mini Gen3 in EU cable colours, with the terminals in the same order as on each device: brown live to L and I, O to the load, blue neutral, green-yellow earth straight to the load. SW is not used.](docs/wiring.png)
 
 No wall switch is needed: the SW terminal stays empty.
+
+The picture uses European cable colours: brown live, blue neutral, green-yellow earth. In the USA and Canada the same connections are black (hot), white (neutral) and green or bare (ground). The Shelly itself runs on 110 to 240 V AC.
 
 #### Good to know
 
