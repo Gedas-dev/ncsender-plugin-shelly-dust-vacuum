@@ -1,0 +1,40 @@
+name: Post news to Discord
+
+# Posts discord-news.md to the plugin's Discord channel. Nothing runs by
+# itself: start it by hand (Actions > Post news to Discord > Run workflow)
+# and type "post" to confirm.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "post" to send discord-news.md to Discord
+        required: true
+        type: string
+      image:
+        description: Picture to attach (a path in the repo), or empty for none
+        required: false
+        type: string
+        default: docs/autoswitch-banner.png
+
+jobs:
+  post:
+    name: Post to Discord
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Post
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          if [ "$CONFIRM" != "post" ]; then echo "Not confirmed: nothing posted."; exit 1; fi
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then echo "No DISCORD_WEBHOOK_URL secret: nothing posted."; exit 1; fi
+          bash .github/discord-news.sh > message.json
+          curl -fsS -H "Content-Type: application/json" -d @message.json "$DISCORD_WEBHOOK_URL"
+          echo "Posted."
