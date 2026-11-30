@@ -20,7 +20,7 @@ This is a **test version**. The stable version is still [0.3.2](https://github.c
 - **When a job starts** (a device you switch by hand, such as the vacuum pump). ncSender asks the Shelly whether it is on, and tells you or pauses the job if it isn't
 
 ### ℹ️ Notes
-- **Check the amps before you wire anything.** A Shelly 1 Gen3 switches up to 16 A and a Shelly 1 Mini Gen3 up to 8 A (at 240 V AC). A motor draws several times its rated current when it starts: if your extractor or pump is close to the relay's limit, let the Shelly switch a contactor instead
+- **Check the amps first.** A Shelly 1 Gen3 switches up to 16 A and a Shelly 1 Mini Gen3 up to 8 A, whatever your mains voltage. On 120 V (USA, Canada) the same machine draws about twice the amps it does on 230 V, and a motor draws several times its rated amps for a moment when it starts. If your extractor or pump is close to the relay's limit, let the Shelly switch a contactor instead
 - A paused job is a feed hold: the spindle keeps turning. Get the device running, then resume
 - Switching a device off yourself, in the window or with its main-screen switch, never pauses a job
 - Going back: install the 0.3.2 zip over this one. Your settings stay
