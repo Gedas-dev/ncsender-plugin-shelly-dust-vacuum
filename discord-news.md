@@ -1,6 +1,6 @@
 🛠️ Shelly Dust & Vacuum is becoming AutoSwitch
 
-**Dust, vacuum, air and mist, switched with the machine.** The plugin is growing beyond dust and vacuum, and beyond Shelly, so it is getting a new name. Same plugin, same settings; it updates in place.
+The plugin is growing beyond dust and vacuum, and beyond Shelly, so it is getting a new name: **AutoSwitch**, the Dust, Vacuum, Air & Mist Smart Controller. Same plugin, same settings; it updates in place.
 
 **Planned for 0.5**
 • **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter before the cut

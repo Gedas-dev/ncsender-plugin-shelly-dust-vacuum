@@ -7,5 +7,5 @@ DESC="$(tail -n +2 discord-news.md | sed '/./,$!d' | head -c 3900)"
 URL=""
 [ -n "${IMAGE:-}" ] && [ -f "$IMAGE" ] && URL="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/$IMAGE"
 jq -n --arg title "$TITLE" --arg desc "$DESC" --arg image "$URL" '
-  {embeds: [({title: $title, description: $desc, color: 1941124}
+  {embeds: [({title: $title, description: $desc, color: 2450411}
      + (if $image != "" then {image: {url: $image}} else {} end))]}'
