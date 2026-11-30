@@ -2,13 +2,14 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.3.2** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.4.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
-- **Main-screen switch** for each, which also shows when it runs.
+- **A real ncSender switch** for each, on the main screen and the pendant. It shows the Shelly's real state and borrows no controller output.
+- **Safety options:** the extractor switches itself off if ncSender stops, and a job is paused if a device isn't running.
 
 > [!WARNING]
 > **Check the amps before you wire anything.** A Shelly relay can only switch so much current, whatever your mains voltage:
@@ -28,19 +29,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-#### New in the 0.4 beta
-
-A test version with these additions is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases). The stable version is still 0.3.2.
-
-- **Real ncSender switches:** each device is an output of its own on the main screen and the pendant, and shows the Shelly's real state. No M64 output is borrowed any more (ncSender 2.0.246 / Pro 2.0.347 or newer).
-- **Set up in the plugin window:** turn the switch on, name it, and ask for a 1-second hold if you like.
-- **Safety timer:** the extractor switches off by itself if ncSender or its computer stops.
-- **Job pause:** a feed hold if a device doesn't start, or goes off while a job is cutting.
-- **Check at job start:** a notice, or a paused job, if the vacuum pump is off.
-
-The safety options are off until you turn them on. The steps further down are for the stable version; the beta's own instructions are in the [beta branch](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/tree/beta#readme).
-
-![The plugin window in the 0.4 beta: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
+![The plugin window: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
 
 #### Install
 
@@ -50,10 +39,19 @@ The safety options are off until you turn them on. The steps further down are fo
 
 #### Main-screen switches
 
-1. In the plugin window, pick a spare controller output for each device (for example P0 and P1) and **Save**.
-2. In ncSender open **Settings → Auxiliary I/O → Add Output**, name it, and choose the same output (*M64 P0*, *M64 P1*).
+On each tab turn on **Switch on the main screen**, give it a name, and **Save**. The switch appears on the main screen and the pendant. **Hold for 1 second to switch** guards against a stray tap, which is worth having for the vacuum pump.
 
-Use outputs with nothing wired to them: the plugin turns them on by itself.
+This needs ncSender 2.0.246 (Pro 2.0.347) or newer. On an older ncSender the window offers a spare controller output (*M64 Pn*) for the switch instead.
+
+In a macro or a program, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump` for the vacuum pump.
+
+#### Safety
+
+All three are off until you turn them on.
+
+- **Switch off by itself if ncSender stops** (dust extractor): the Shelly gets a 90-second timer that ncSender keeps renewing. If ncSender or its computer stops, the extractor switches off by itself.
+- **Pause the job if it stops running:** a feed hold and a notice if a device doesn't start, or goes off while a job is cutting.
+- **When a job starts** (a device you switch yourself): a notice, or a paused job, if it is off.
 
 #### Wiring
 
@@ -65,10 +63,10 @@ The picture uses European cable colours: brown live, blue neutral, green-yellow 
 
 #### Good to know
 
-- Needs ncSender 2.0.225 or newer.
+- Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
 - Authentication must be off on the Shelly (it is off out of the box).
 - The relay must suit your machine's current: see the warning at the top.
-- Tested on the author's machine with real Shelly relays, and by automated tests against a simulated ncSender. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- Tested on the author's machine with real Shelly relays, and by automated tests against a simulated ncSender. The job pause and the check at job start have so far only been tested against the simulated ncSender: try them on an air cut first. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 

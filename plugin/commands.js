@@ -24,13 +24,27 @@
  *    controller disconnects (each of those stops the spindle without an M5).
  * A device that is not switched automatically is only ever switched by hand.
  *
- * The main-screen switch (optional, one per device): ncSender's Auxiliary I/O
- * switches are controller outputs (M64 Pn on, M65 Pn off). Give a device a
- * spare output and add a switch for it in Settings > Auxiliary I/O: flipping
- * the switch sends M64/M65 Pn, which this file sees and passes on to the
- * Shelly; and when the device is switched any other way, this file sends
- * M64/M65 Pn itself so the switch shows it. The output is only a marker:
- * nothing needs to be wired to it.
+ * Three safety options, all off unless turned on in the window:
+ *  - "watchdog" (dust extractor only): every switch-on carries a 90-second
+ *    flip-back timer (Switch.Set ... toggle_after=90) that this file renews
+ *    about every 30 seconds. If ncSender or its computer stops, nothing
+ *    renews it and the Shelly switches the extractor off by itself.
+ *  - "guard": a job is paused (feed hold) when the device didn't switch on,
+ *    or is found off or out of reach while it should be running.
+ *  - "needed": when a job starts, a device that is switched by hand (the
+ *    vacuum pump) is checked: a notice, or a paused job, if it is off.
+ *
+ * The main-screen switch, one per device:
+ *  - ncSender 2.0.246 (Pro 2.0.347) and newer: each device with an address is
+ *    registered as an output of its own (pluginContext.outputs). ncSender
+ *    lists it in Settings > Auxiliary Outputs; a switch added for it there
+ *    calls onSet here, and this file reports every change with setState, so
+ *    the switch shows the real state. No controller output is used.
+ *  - Older ncSender: the switches are controller outputs (M64 Pn on, M65 Pn
+ *    off). Give a device a spare output and add a switch for it: flipping it
+ *    sends M64/M65 Pn, which this file sees and passes on to the Shelly; and
+ *    when the device is switched any other way, this file sends M64/M65 Pn
+ *    itself so the switch shows it. The output is only a marker.
  *
  * onBeforeCommand only reads the commands. It returns them untouched and
  * never throws: a plugin that throws there stops the job.
@@ -46,6 +60,10 @@ var HTTP_TIMEOUT_MS = 4000;
 var MAX_RECENT = 8;
 var PANEL_GAP_MS = 1000;       // at most one M64/M65 a second per switch
 var RESET = '\u0018';          // soft reset (Ctrl-X)
+var WATCHDOG_SEC = 90;         // the Shelly switches off by itself this long after the last renewal
+var REARM_MS = 30000;          // how often that timer is renewed
+var GUARD_ATTEMPTS = 3;        // failed switch-ons before a guarded job is paused
+var LOST_MS = 45000;           // out of reach this long: the watchdog is about to switch it off
 
 var TRIGGERS = {
   spindle: { on: [3, 4], off: [5, 2, 30], started: 'Spindle started', stopped: 'Spindle stopped' },
@@ -55,19 +73,25 @@ var TRIGGERS = {
 };
 
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
+// It must never stop by a timer either: no watchdog for it.
 var KINDS = [
-  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', enabled: true },
-  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', enabled: false }
+  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true },
+  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false }
 ];
 
-var DEFAULTS = { host: '', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1 };
+var DEFAULTS = {
+  host: '', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
+  watchdog: false, guard: false, needed: 'no'
+};
 
 function newDevice(kind) {
   return {
     key: kind.key,
     name: kind.name,
     title: kind.title,
+    label: kind.label,     // its name in ncSender's list of outputs
     autoByDefault: kind.enabled,
+    canTimer: !!kind.timer,
     cfg: null,
     // The relay as last heard from, and what is still to be sent to it.
     relay: {
@@ -82,7 +106,16 @@ function newDevice(kind) {
       reachable: null,
       error: null,
       polling: false,
-      lastPollAt: 0
+      lastPollAt: 0,
+      armedAt: 0,          // when the watchdog timer was last set by this file; 0 when it isn't
+      timer: null,         // the Shelly's own timer as last read: { startedAt, duration } or null
+      lostSince: 0         // when the Shelly first stopped answering; 0 while it answers
+    },
+    // What the safety options go by.
+    watch: {
+      expect: false,       // the device should be running: it was switched on and not switched off here
+      tripped: false,      // a job was paused for it already; not again until it is switched on anew
+      checkAt: 0           // a job has just started: look at the device's real state first
     },
     // A pending automatic switch-off.
     auto: {
@@ -95,6 +128,11 @@ function newDevice(kind) {
       shown: null,         // true / false, or null before anything is known (ncSender starts with it off)
       want: null,
       sentAt: 0
+    },
+    // The device as an output of ncSender's own (pluginContext.outputs).
+    out: {
+      registered: false,
+      shown: null          // what ncSender was last told it is
     },
     recent: [],            // [{ t, on, why }] newest first
     test: { state: 'idle', host: '', error: null, device: null }
@@ -161,7 +199,7 @@ function clampInt(value, lo, hi, fallback) {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function sanitize(raw, autoByDefault) {
+function sanitize(raw, autoByDefault, canTimer) {
   var src = raw && typeof raw === 'object' ? raw : {};
   var auto = autoByDefault === undefined ? DEFAULTS.enabled : !!autoByDefault;
   return {
@@ -171,7 +209,10 @@ function sanitize(raw, autoByDefault) {
     trigger: typeof src.trigger === 'string' && TRIGGERS.hasOwnProperty(src.trigger) ? src.trigger : DEFAULTS.trigger,
     offDelaySec: clampInt(src.offDelaySec, 0, 600, DEFAULTS.offDelaySec),
     notify: src.notify === undefined ? DEFAULTS.notify : !!src.notify,
-    panelPin: clampInt(src.panelPin, -1, 15, DEFAULTS.panelPin)
+    panelPin: clampInt(src.panelPin, -1, 15, DEFAULTS.panelPin),
+    watchdog: canTimer !== false && !!src.watchdog,
+    guard: !!src.guard,
+    needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed
   };
 }
 
@@ -182,7 +223,7 @@ function readSaved(saved) {
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
     var raw = byKey ? byKey[d.key] : (d.key === 'dust' ? saved : null);
-    out[d.key] = sanitize(raw, d.autoByDefault);
+    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer);
   }
   return out;
 }
@@ -194,6 +235,7 @@ function load() {
   try { if (hasHttp()) saved = pluginContext.storage.get(); } catch (e) { }
   var all = readSaved(saved);
   for (var i = 0; i < devices.length; i++) devices[i].cfg = all[devices[i].key];
+  syncOutputs();
 }
 
 /* ---------- reading G-code ---------- */
@@ -227,6 +269,11 @@ function pinCommand(line) {
 
 function rpcUrl(s, method, query) {
   return 'http://' + s.host + '/rpc/' + method + (query ? '?' + query : '');
+}
+
+/** The query of a Switch.Set; a switch-on can carry the watchdog's flip-back timer. */
+function setQuery(s, on, timed) {
+  return 'id=' + s.channel + '&on=' + (on ? 'true' : 'false') + (on && timed ? '&toggle_after=' + WATCHDOG_SEC : '');
 }
 
 function parseJson(text) {
@@ -269,6 +316,137 @@ function warn(d, on, problem, s, wasOn) {
   } catch (e) { }
 }
 
+/* ---------- ncSender's own outputs ---------- */
+
+/** pluginContext.outputs, or null on an ncSender that doesn't have it yet. */
+function outputsApi() {
+  var h = host();
+  var o = h ? h.outputs : null;
+  return o && typeof o.register === 'function' && typeof o.setState === 'function' ? o : null;
+}
+
+/** The switch in ncSender was flipped (or its line came by in a macro or a program). */
+function setFromOutput(d, on) {
+  try {
+    load();
+    // Not switched: ncSender puts its switch back. A Check-mode run switches nothing.
+    if (!d.cfg.host || machineIs(serverState(), 'check')) return false;
+    // ncSender takes the output to be as asked once this returns.
+    d.out.shown = on;
+    if (on) startDevice(d, 'Switch in ncSender');
+    else stopNow(d, 'Switch in ncSender');
+    return true;
+  } catch (e) {
+    log('output ' + d.key + ': ' + (e && e.message ? e.message : e));
+    return false;
+  }
+}
+
+function setterFor(d) { return function (on) { return setFromOutput(d, !!on); }; }
+
+/** List every device that has an address with ncSender's outputs; take the others off the list. */
+function syncOutputs() {
+  var api = outputsApi();
+  if (!api) return;
+  for (var i = 0; i < devices.length; i++) {
+    var d = devices[i];
+    var wanted = !!(d.cfg && d.cfg.host);
+    try {
+      if (wanted && !d.out.registered) {
+        d.out.registered = api.register({ id: d.key, name: d.label, onSet: setterFor(d) }) !== false;
+        d.out.shown = false;       // a new output starts off; it is told if the device runs
+      } else if (!wanted && d.out.registered) {
+        if (typeof api.remove === 'function') api.remove(d.key);
+        d.out.registered = false;
+        d.out.shown = null;
+      }
+    } catch (e) { log('outputs: ' + (e && e.message ? e.message : e)); }
+  }
+}
+
+/** Tell ncSender what the device is doing now, however it was switched. */
+function syncOutput(d) {
+  var want = d.panel.want;
+  if (!d.out.registered || want === null || want === d.out.shown) return;
+  var api = outputsApi();
+  if (!api) return;
+  d.out.shown = want;
+  try { api.setState(d.key, want); } catch (e) { }
+}
+
+/** The line that switches a device's output on, for a macro: "(PLUGIN:<id>:out dust 1)". */
+function outputCommand(d) {
+  var api = outputsApi();
+  try { return api && d.out.registered && typeof api.command === 'function' ? String(api.command(d.key, true)) : null; } catch (e) { return null; }
+}
+
+/* ---------- safety: pausing a job ---------- */
+
+function tell(title, message, details) {
+  var h = host();
+  try { if (h && typeof h.showNotice === 'function') h.showNotice(title, message, details); } catch (e) { }
+}
+
+/** Feed hold, if a job is running right now. True when it was sent. */
+function holdJob(d) {
+  var h = host();
+  var st = serverState();
+  if (!h || typeof h.sendCommand !== 'function' || !st || !st.connected) return false;
+  if (String(st.jobStatus || '') !== 'running' || machineIs(st, 'check')) return false;
+  try { h.sendCommand('!', 'Feed hold (' + d.title + ')'); } catch (e) { return false; }
+  return true;
+}
+
+/** The device isn't running though it should be. With "guard" on, a running job is paused, once. */
+function trip(d, what, problem) {
+  log(d.title + ' ' + what + (problem ? ': ' + problem : ''));
+  if (!d.cfg.guard || d.watch.tripped) return;
+  if (!holdJob(d)) return;
+  d.watch.tripped = true;
+  note(d, false, 'Job paused: ' + what);
+  var details = { Shelly: d.cfg.host };
+  if (problem) details.Problem = problem;
+  tell('Job paused: the ' + d.name + ' ' + what, 'Get it running again, then resume the job.', details);
+}
+
+/** A job has just started and this device, switched by hand, isn't running (or can't be asked). */
+function startProblem(d, off, problem) {
+  var pause = d.cfg.needed === 'pause' && holdJob(d);
+  var title = off ? 'The ' + d.name + ' is off' : "Can't check the " + d.name;
+  log('Job start: ' + title + (pause ? ' (job paused)' : ''));
+  if (pause) note(d, false, 'Job paused: ' + (off ? 'it was off' : "it couldn't be checked"));
+  var details = { Shelly: d.cfg.host };
+  if (problem) details.Problem = problem;
+  tell(title, pause ? 'The job is paused. Switch it on, then resume.' : 'The job is running without it.', details);
+}
+
+/**
+ * Set, renew or take away the watchdog's timer on a relay that is on.
+ * Only ever called with the Shelly's own answer that the relay is on (see
+ * poll): a Switch.Set here must never switch on a device that was switched
+ * off somewhere else a moment ago.
+ */
+function arm(d, s, timed) {
+  var relay = d.relay;
+  if (relay.busy || relay.target !== null) return;
+  relay.busy = true;
+  relay.epoch++;
+  var sent = pluginContext.http.request({
+    url: rpcUrl(s, 'Switch.Set', setQuery(s, true, timed)),
+    timeoutMs: HTTP_TIMEOUT_MS
+  }, function (res) {
+    relay.busy = false;
+    relay.epoch++;
+    if (d.cfg.host === s.host && d.cfg.channel === s.channel && !problemOf(res, s.host, 'was_on')) {
+      relay.armedAt = timed ? Date.now() : 0;
+      if (!timed) relay.timer = null;
+    }
+    // A switch asked for meanwhile goes out now.
+    flush(d, Date.now());
+  });
+  if (sent === false) relay.busy = false;
+}
+
 /** Ask for a relay to be on or off. Sends now, and again until it is confirmed. */
 function switchRelay(d, on, why) {
   var relay = d.relay;
@@ -277,6 +455,8 @@ function switchRelay(d, on, why) {
   relay.retryAt = 0;
   relay.notified = false;
   d.panel.want = on;
+  d.watch.expect = on;
+  if (on) d.watch.tripped = false;
   note(d, on, why);
   log(d.title + ' ' + (on ? 'ON' : 'OFF') + (why ? ': ' + why : ''));
   flush(d, Date.now());
@@ -289,10 +469,11 @@ function flush(d, now) {
   if (!s.host || !hasHttp()) { relay.target = null; return; }
   var on = relay.target;
   var wasOn = relay.known === true;
+  var timed = on && s.watchdog;
   relay.busy = true;
   relay.epoch++;
   var sent = pluginContext.http.request({
-    url: rpcUrl(s, 'Switch.Set', 'id=' + s.channel + '&on=' + (on ? 'true' : 'false')),
+    url: rpcUrl(s, 'Switch.Set', setQuery(s, on, timed)),
     timeoutMs: HTTP_TIMEOUT_MS
   }, function (res) {
     relay.busy = false;
@@ -306,6 +487,9 @@ function flush(d, now) {
       relay.known = on;
       relay.reachable = true;
       relay.error = null;
+      relay.lostSince = 0;
+      relay.armedAt = timed ? Date.now() : 0;
+      if (!timed) relay.timer = null;
       if (relay.target === on) relay.target = null;
       else flush(d, Date.now());
       return;
@@ -316,10 +500,11 @@ function flush(d, now) {
     if (relay.target !== on) { relay.attempts = 0; relay.retryAt = 0; flush(d, Date.now()); return; }
     relay.attempts++;
     if (!relay.notified) { relay.notified = true; warn(d, on, problem, s, wasOn); }
+    if (on && relay.attempts === GUARD_ATTEMPTS) trip(d, "didn't switch on", problem);
     if (relay.attempts >= MAX_ATTEMPTS) {
       relay.target = null;
       // The switch must not go on saying "on" for a device that never started.
-      if (on) d.panel.want = false;
+      if (on) { d.panel.want = false; d.watch.expect = false; }
       log('Gave up switching the ' + d.name + ' ' + (on ? 'on' : 'off'));
     }
     else relay.retryAt = Date.now() + RETRY_MS;
@@ -336,7 +521,10 @@ function poll(d, now) {
   var relay = d.relay;
   var s = d.cfg;
   if (!s.host || !hasHttp() || relay.polling || relay.busy || relay.target !== null) return;
-  var every = now - lastAsked < 5000 ? POLL_WINDOW_MS : POLL_IDLE_MS;
+  // Often while someone is looking, while a guarded job runs, or when a job has just started.
+  var jobOn = machine.lastJob === 'running' || machine.lastJob === 'paused';
+  var often = now - lastAsked < 5000 || (s.guard && jobOn && d.watch.expect) || d.watch.checkAt;
+  var every = often ? POLL_WINDOW_MS : POLL_IDLE_MS;
   if (now - relay.lastPollAt < every) return;
   relay.lastPollAt = now;
   relay.polling = true;
@@ -352,14 +540,42 @@ function poll(d, now) {
     if (problem) {
       relay.reachable = !!(res && res.status);
       relay.error = problem;
-      if (!relay.reachable) relay.output = null;
+      if (!relay.reachable) {
+        relay.output = null;
+        if (!relay.lostSince) relay.lostSince = Date.now();
+      }
+      if (d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
       return;
     }
+    var body = parseJson(res.body);
+    var out = !!body.output;
+    var before = relay.known;
     relay.reachable = true;
     relay.error = null;
-    relay.output = !!parseJson(res.body).output;
-    relay.known = relay.output;
-    d.panel.want = relay.output;
+    relay.lostSince = 0;
+    relay.output = out;
+    relay.known = out;
+    relay.timer = typeof body.timer_started_at === 'number'
+      ? { startedAt: body.timer_started_at, duration: body.timer_duration } : null;
+    d.panel.want = out;
+    var check = d.watch.checkAt;
+    d.watch.checkAt = 0;
+    if (out) {
+      // Switched on somewhere else: from now on it should be running too.
+      if (before !== true) d.watch.tripped = false;
+      d.watch.expect = true;
+      var t = Date.now();
+      if (s.watchdog) { if (!relay.armedAt || t - relay.armedAt >= REARM_MS) arm(d, s, true); }
+      else if (relay.armedAt) arm(d, s, false);   // the option was turned off while it runs: take the timer away
+      return;
+    }
+    relay.armedAt = 0;
+    if (d.watch.expect) {
+      // Nothing here switched it off: the Shelly app, a wall switch, its own protection, the watchdog.
+      d.watch.expect = false;
+      trip(d, 'went off');
+    }
+    if (check) startProblem(d, true);
   });
   if (sent === false) relay.polling = false;
 }
@@ -509,6 +725,11 @@ function tick() {
         s = d.cfg;
         // A controller that has just connected shows every output as off.
         if (connected && !machine.lastConnected) d.panel.shown = null;
+        // A device switched by hand that the job needs: look before the cutting starts.
+        if (s.host && !s.enabled && s.needed !== 'no' && job === 'running' && !wasActive && status.indexOf('check') !== 0) {
+          d.watch.checkAt = now;
+          d.relay.lastPollAt = 0;
+        }
         if (!s.enabled || !s.host) continue;
         if (s.trigger === 'job') {
           if (active && !wasActive && status.indexOf('check') !== 0) startDevice(d, 'Job started');
@@ -539,9 +760,14 @@ function tick() {
       d.auto.offAt = 0;
       switchRelay(d, false, d.auto.offWhy);
     }
+    // With the watchdog on, a Shelly that can't be reached is not being renewed: it is about to switch off.
+    if (d.cfg.watchdog && d.watch.expect && d.relay.lostSince && now - d.relay.lostSince >= LOST_MS) {
+      trip(d, "can't be reached", d.relay.error);
+    }
     flush(d, now);
     poll(d, now);
     syncPanel(d, now, st);
+    syncOutput(d);
   }
 }
 
@@ -573,7 +799,7 @@ function saveSettings(raw) {
     d = devices[i];
     var given = src[d.key] && typeof src[d.key] === 'object' ? src[d.key] : d.cfg;
     var typed = given.host !== undefined && given.host !== null ? String(given.host).trim() : '';
-    next[d.key] = sanitize(given, d.autoByDefault);
+    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer);
     if (typed && !next[d.key].host) return d.title + ": that isn't an IP address or host name.";
   }
   // Two devices on one relay, or on one switch, would fight over it.
@@ -606,12 +832,23 @@ function saveSettings(raw) {
       d.relay.reachable = null;
       d.relay.error = null;
       d.relay.lastPollAt = 0;
+      d.relay.armedAt = 0;
+      d.relay.timer = null;
+      d.relay.lostSince = 0;
+      d.watch.expect = false;
+      d.watch.tripped = false;
+      d.watch.checkAt = 0;
       d.auto.pendingOff = 0;
       d.auto.offAt = 0;
+    } else if (old.watchdog !== cfg.watchdog) {
+      // Set the timer, or take it away, at the next look rather than in half a minute.
+      d.relay.lastPollAt = 0;
+      if (cfg.watchdog) d.relay.armedAt = 0;
     }
     // Another output, another switch: it starts off, and is told if the device is running.
     if (moved || repinned) { d.panel.shown = null; d.panel.want = moved ? null : d.relay.known; }
   }
+  syncOutputs();
   return null;
 }
 
@@ -625,7 +862,15 @@ function statusOf(d, now) {
       output: d.relay.output,
       reachable: d.relay.reachable,
       switching: d.relay.target,
-      error: d.relay.error
+      error: d.relay.error,
+      timer: d.relay.timer
+    },
+    canTimer: d.canTimer,
+    output: { registered: d.out.registered, name: d.label, command: outputCommand(d) },
+    watchdog: {
+      sec: WATCHDOG_SEC,
+      armed: !!d.relay.armedAt,
+      renewedSecAgo: d.relay.armedAt ? Math.max(0, Math.round((now - d.relay.armedAt) / 1000)) : null
     },
     stopping: !!d.auto.pendingOff,
     offInSec: offIn,
@@ -636,7 +881,7 @@ function statusOf(d, now) {
 
 function status(saveError) {
   var now = Date.now();
-  var out = { version: 2, now: now, saveError: saveError || null, order: [], devices: {}, journal: journal };
+  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal };
   for (var i = 0; i < devices.length; i++) {
     out.order.push(devices[i].key);
     out.devices[devices[i].key] = statusOf(devices[i], now);

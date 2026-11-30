@@ -3,15 +3,24 @@ name: Build and Release Plugin
 # Publishes the plugin zip as a GitHub release.
 # The version comes from plugin/manifest.json: bump it, edit latest_release.md,
 # push to main, and release v<version> is created with the zip attached.
+# The beta branch publishes test versions (0.4.0-beta.1 and the like) as
+# pre-releases; it refuses a version without a "-", so a stable release can
+# only come from main.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
     paths:
       - 'plugin/**'
       - 'tests/**'
       - 'latest_release.md'
       - '.github/workflows/release.yml'
+      - 'discord.md'
   workflow_dispatch:
+    inputs:
+      announce:
+        description: Post this version to Discord again
+        type: boolean
+        default: false
 
 jobs:
   release:
@@ -19,6 +28,10 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+    env:
+      # A Discord channel webhook; set it under
+      # Settings -> Secrets and variables -> Actions. Without it nothing is posted.
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -31,6 +44,13 @@ jobs:
           if grep -n 'pluginContext\.log(' plugin/commands.js; then
             echo "plugin/commands.js must not call pluginContext.log()"
             exit 1
+          fi
+          VERSION="$(jq -r '.version' plugin/manifest.json)"
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            case "$VERSION" in
+              *-*) ;;
+              *) echo "Only main publishes a stable version; $GITHUB_REF_NAME needs one like 0.4.0-beta.1 (got $VERSION)"; exit 1 ;;
+            esac
           fi
 
       - name: Get plugin info
@@ -50,20 +70,38 @@ jobs:
           ls -lh dist/
 
       - name: Create or update release
+        id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           NAME="${{ steps.info.outputs.NAME }}"
           TAG="${{ steps.info.outputs.TAG }}"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "NEW=false" >> "$GITHUB_OUTPUT"
             gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
             gh release edit "$TAG" --title "$NAME $TAG" --notes-file latest_release.md --repo "$GITHUB_REPOSITORY"
           else
             # A version like 1.2.0-beta.1 is published as a pre-release, so
             # GitHub's "latest" (what ncSender installs and updates from)
             # stays on the last stable version.
+            echo "NEW=true" >> "$GITHUB_OUTPUT"
             PRERELEASE=""
             case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
             gh release create "$TAG" $PRERELEASE --target "$GITHUB_SHA" --title "$NAME $TAG" \
               --notes-file latest_release.md --repo "$GITHUB_REPOSITORY" dist/*
           fi
+
+      # Posts a new stable version once (not when an existing release is
+      # refreshed). A beta is only posted when asked for: Actions > Run
+      # workflow > "Post this version to Discord again".
+      # The text is discord.md, the picture docs/discord.png.
+      - name: Announce on Discord
+        if: success() && env.DISCORD_WEBHOOK_URL != '' && (steps.release.outputs.NEW == 'true' || inputs.announce)
+        env:
+          NAME: ${{ steps.info.outputs.NAME }}
+          TAG: ${{ steps.info.outputs.TAG }}
+          ASKED: ${{ inputs.announce }}
+        run: |
+          # Exit code 3: a beta that nobody asked to post.
+          bash .github/discord-message.sh > message.json || { [ $? -eq 3 ] && exit 0; exit 1; }
+          curl -fsS -H "Content-Type: application/json" -d @message.json "$DISCORD_WEBHOOK_URL"
