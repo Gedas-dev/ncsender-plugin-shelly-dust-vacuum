@@ -68,6 +68,7 @@
   .sde-log small { color: var(--sde-text2); flex: none; }
   .sde-beta { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--sde-accent); border: 1.5px solid var(--sde-accent); border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
   .sde-kv + .sde-hint { margin-top: -8px; }
+  .sde-sub { display: flex; flex-direction: column; gap: 12px; }
   .sde-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--sde-border); }
 
   @media (max-width: 560px) { .sde-two { grid-template-columns: 1fr; } }
@@ -154,8 +155,16 @@
       </div>
 
       <div class="sde-card">
-        <b>Switch on the main screen</b>
+        <div class="sde-kv"><b id="sde-sw-label">Switch on the main screen</b>
+          <button class="sde-switch" id="sde-sw-show" type="button" role="switch" aria-checked="false" aria-labelledby="sde-sw-label" hidden></button></div>
         <span class="sde-hint" id="sde-out-out" hidden></span>
+        <div class="sde-sub" id="sde-sw-fields" hidden>
+          <label class="sde-field" for="sde-sw-name">Name on the switch
+            <input class="sde-input" id="sde-sw-name" maxlength="40" autocomplete="off" spellcheck="false"></label>
+          <div class="sde-kv"><span id="sde-sw-hold-label">Hold for 1 second to switch</span>
+            <button class="sde-switch" id="sde-sw-hold" type="button" role="switch" aria-checked="false" aria-labelledby="sde-sw-hold-label"></button></div>
+          <span class="sde-hint" id="sde-sw-hold-out"></span>
+        </div>
         <label class="sde-field" for="sde-pin" id="sde-pin-label" hidden>Old switch through a controller output</label>
         <select class="sde-input" id="sde-pin"></select>
         <span class="sde-hint" id="sde-pin-out"></span>
@@ -191,7 +200,11 @@
   var savedAt = 0;
   var saveError = null;   // why the last Save was refused
   // The controller's outputs: how many, which have a switch already, which another plugin uses.
-  var ports = { count: 0, switches: {}, taken: {}, lines: {} };
+  var ports = { count: 0, switches: {}, taken: {}, aux: [] };
+  // The main-screen switch of each device (an entry in ncSender's Auxiliary Outputs),
+  // as edited here and as ncSender has it: { dust: { show, name, hold }, pump: ... }
+  var sw = null, swSaved = null;
+  var swSavedAt = 0;
 
   function ask(body) {
     return fetch(URL_REQ, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
@@ -245,6 +258,7 @@
     $('sde-delay').value = f.offDelaySec;
     $('sde-trigger').value = f.trigger;
     $('sde-needed').value = f.needed;
+    fillSwitch();
     renderPins();
   }
 
@@ -281,20 +295,25 @@
 
   function loadPorts() {
     return Promise.all([getJson('/api/server-state'), getJson('/api/settings'), getJson('/api/plugins')]).then(function (r) {
-      var next = { count: 0, switches: {}, taken: {}, lines: {} };
+      var next = { count: 0, switches: {}, taken: {}, aux: (r[1] && Array.isArray(r[1].auxOutputs)) ? r[1].auxOutputs : [] };
       next.count = (r[0] && r[0].machineState && r[0].machineState.outputPins) || 0;
       ((r[1] && r[1].auxOutputs) || []).forEach(function (o) {
         var m = /^\s*M64\s*P\s*(\d+)\s*$/i.exec((o && o.on) || '');
         if (m) next.switches[parseInt(m[1], 10)] = o.name || 'Output';
-        // A switch for one of ncSender's own outputs, by the line that switches it.
-        if (o && o.on && o.enabled !== false) next.lines[String(o.on).trim().toLowerCase()] = o.name || 'Output';
       });
       ports = next;
       var others = (Array.isArray(r[2]) ? r[2] : []).filter(function (p) { return p && p.enabled && p.id !== PLUGIN_ID; });
       return Promise.all(others.map(function (p) {
         return getJson('/api/plugins/' + encodeURIComponent(p.id) + '/settings').then(function (s) { scan(p.name || p.id, s); });
       }));
-    }).then(function () { if (forms) { renderPins(); renderOutput(); } });
+    }).then(function () {
+      if (!st) return;
+      // What ncSender has now. Keep what is being edited here until it is saved.
+      var fresh = switchesFrom(ports.aux);
+      if (!sw || same(sw, swSaved)) { sw = copy(fresh); if (forms) fillSwitch(); }
+      swSaved = fresh;
+      if (forms) { renderPins(); renderOutput(); renderSave(); }
+    });
   }
 
   // Who else has this output: another plugin, or this plugin's other device.
@@ -308,19 +327,72 @@
   }
 
   // ncSender 2.0.246 (Pro 2.0.347) and newer list each device as an output of
-  // their own: the switch needs no controller output. The old way stays for
-  // older versions, and for a switch that was set up before.
+  // their own: the switch needs no controller output, and is an entry in
+  // ncSender's Auxiliary Outputs that this window adds and edits. The old way
+  // (a spare controller output) stays for older versions, and for a switch
+  // that was set up before.
+  function lineOf(key) {
+    var o = st.devices[key].output;
+    return (o && o.command) || '(PLUGIN:' + PLUGIN_ID + ':out ' + key + ' 1)';
+  }
+  function sameLine(a, b) { return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase(); }
+  function entryAt(list, key) {
+    for (var i = 0; i < list.length; i++) if (list[i] && sameLine(list[i].on, lineOf(key))) return i;
+    return -1;
+  }
+  function switchesFrom(list) {
+    var all = {};
+    st.order.forEach(function (key) {
+      var at = entryAt(list, key), e = at >= 0 ? list[at] : null;
+      all[key] = { show: !!e && e.enabled !== false, name: e && e.name ? String(e.name) : words(key).switchName, hold: !!(e && e.holdToActivate) };
+    });
+    return all;
+  }
+  function fillSwitch() { if (sw && document.activeElement !== $('sde-sw-name')) $('sde-sw-name').value = sw[cur].name; }
+
+  /** Write the switches to ncSender's Auxiliary Outputs. Resolves to what went wrong, or null. */
+  function applySwitches() {
+    if (!st.outputs || !sw || !swSaved || same(sw, swSaved)) return Promise.resolve(null);
+    return getJson('/api/settings').then(function (settings) {
+      if (!settings) return "ncSender's settings couldn't be read: the switch was not changed.";
+      // Outputs still kept the old way would be dropped by writing the new list.
+      if (!Array.isArray(settings.auxOutputs) && settings.ioSwitches) return 'Open Settings → Auxiliary Outputs in ncSender once and change anything there, then Save here again.';
+      var list = Array.isArray(settings.auxOutputs) ? settings.auxOutputs.slice() : [];
+      st.order.forEach(function (key) {
+        var want = sw[key];
+        if (same(want, swSaved[key])) return;
+        var at = entryAt(list, key), name = String(want.name || '').trim() || words(key).switchName;
+        if (at >= 0) {
+          var e = copy(list[at]);
+          e.enabled = want.show; e.name = name; e.holdToActivate = want.hold;
+          list[at] = e;
+        } else if (want.show) {
+          list.push({ id: 'aux-' + Date.now() + '-' + key, enabled: true, name: name, on: lineOf(key), holdToActivate: want.hold, quickSec: 0 });
+        }
+      });
+      return fetch(BASE + '/api/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ auxOutputs: list }) })
+        .then(function (r) { return r.ok ? null : "ncSender didn't take the switch (" + r.status + ').'; })
+        .catch(function () { return "ncSender couldn't be reached: the switch was not changed."; });
+    });
+  }
+
   function renderOutput() {
-    var d = st.devices[cur], f = forms[cur], w = words(cur), out = d.output || {}, modern = !!st.outputs;
+    var d = st.devices[cur], f = forms[cur], w = words(cur), modern = !!st.outputs && !!sw;
     var legacy = f.panelPin >= 0 || saved[cur].panelPin >= 0;
     var c = 'sde-hint', msg = '';
+    $('sde-sw-show').hidden = !modern;
+    $('sde-sw-fields').hidden = !(modern && sw[cur].show);
     if (modern) {
-      var name = out.name || w.switchName;
-      var sw = out.command ? ports.lines[out.command.toLowerCase()] : null;
-      if (!d.settings.host) msg = 'Save this Shelly\'s address first. ncSender then lists ' + w.it + ' as “' + name + '” in Settings → Auxiliary Outputs.';
-      else if (sw) { c += ' good'; msg = 'On the main screen as “' + sw + '”. It switches ' + w.it + ' and shows when it runs. No controller output is used.'; }
-      else if (legacy) msg = 'ncSender now lists ' + w.it + ' as an output of its own. In Settings → Auxiliary Outputs, edit your switch and choose “' + name + '” as its output. Then pick “No switch” below and Save: P' + Math.max(f.panelPin, saved[cur].panelPin) + ' is free again.';
-      else msg = 'In Settings → Auxiliary Outputs press Add Output and choose “' + name + '” as its output. That gives you an On / Off switch for ' + w.it + ' on the main screen. No controller output is used.';
+      var mine = sw[cur], was = swSaved ? swSaved[cur] : mine, hasHost = !!d.settings.host;
+      $('sde-sw-show').setAttribute('aria-checked', mine.show ? 'true' : 'false');
+      $('sde-sw-hold').setAttribute('aria-checked', mine.hold ? 'true' : 'false');
+      if (!mine.show) msg = 'Turn this on for an On / Off switch for ' + w.it + ' on the main screen and the pendant. No controller output is used.';
+      else if (!hasHost) msg = 'The switch appears once this Shelly\'s address is saved.';
+      else if (!same(mine, was)) msg = 'Press Save to ' + (was.show ? 'change the switch.' : 'put the switch on the main screen.');
+      else { c += ' good'; msg = 'On the main screen as “' + was.name + '”. It switches ' + w.it + ' and shows when it runs. No controller output is used.'; }
+      text($('sde-sw-hold-out'), cur === 'pump'
+        ? 'The switch then needs a 1-second press. Worth having here: a stray tap would let go of the work.'
+        : 'The switch then needs a 1-second press, so a stray tap does nothing.');
     }
     $('sde-out-out').hidden = !modern;
     cls($('sde-out-out'), c);
@@ -349,7 +421,7 @@
     } else if (taken) {
       c += ' bad'; msg = 'P' + pin + ' is used by ' + taken + '. Pick another output: this plugin switches its output on by itself.';
     } else if (st.outputs) {
-      msg = 'This is the old way: it borrows controller output P' + pin + '. Once your switch uses the new output, pick “No switch” here and Save.';
+      msg = 'This is the old way: it borrows controller output P' + pin + '. Turn on the switch above, pick “No switch” here and Save. Then delete the old M64 P' + pin + ' entry in Settings → Auxiliary Outputs.';
     } else if (ports.switches[pin]) {
       msg = 'On the main screen as “' + ports.switches[pin] + '”. It switches ' + w.it + ' and shows when it runs. Only keep this if nothing else is wired to P' + pin + '.';
     } else {
@@ -463,9 +535,10 @@
   }
 
   function renderSave() {
-    var dirty = !same(forms, saved);
+    var dirty = !same(forms, saved) || (!!sw && !!swSaved && !same(sw, swSaved));
     $('sde-save').disabled = !dirty;
-    text($('sde-saved'), dirty ? 'Not saved yet' : (Date.now() - savedAt < 4000 ? 'Saved' : ''));
+    var done = Date.now() - swSavedAt < 9000 ? 'Saved. ncSender\'s own Settings list shows the switch after a reload.' : (Date.now() - savedAt < 4000 ? 'Saved' : '');
+    text($('sde-saved'), dirty ? 'Not saved yet' : done);
   }
 
   /* ---------- actions ---------- */
@@ -493,6 +566,9 @@
   $('sde-enabled').addEventListener('click', function () { if (forms) { forms[cur].enabled = !forms[cur].enabled; saveError = null; render(); } });
   $('sde-notify').addEventListener('click', function () { if (forms) { forms[cur].notify = !forms[cur].notify; saveError = null; render(); } });
   $('sde-watchdog').addEventListener('click', function () { if (forms) { forms[cur].watchdog = !forms[cur].watchdog; saveError = null; render(); } });
+  $('sde-sw-show').addEventListener('click', function () { if (forms && sw) { sw[cur].show = !sw[cur].show; saveError = null; fillSwitch(); render(); } });
+  $('sde-sw-hold').addEventListener('click', function () { if (forms && sw) { sw[cur].hold = !sw[cur].hold; saveError = null; render(); } });
+  $('sde-sw-name').addEventListener('input', function () { if (forms && sw) { sw[cur].name = $('sde-sw-name').value; saveError = null; renderOutput(); renderSave(); } });
   $('sde-guard').addEventListener('click', function () { if (forms) { forms[cur].guard = !forms[cur].guard; saveError = null; render(); } });
 
   $('sde-save').addEventListener('click', function () {
@@ -506,8 +582,17 @@
     ask({ action: 'save', settings: forms }).then(function (s) {
       if (!s) return;
       saveError = s.saveError;
-      if (!saveError) { savedAt = Date.now(); fill(s); }
-      render();
+      if (saveError) { render(); return; }
+      savedAt = Date.now();
+      fill(s);
+      // The device is registered with ncSender by now: its switch can be written.
+      var changed = !!sw && !!swSaved && !same(sw, swSaved);
+      return applySwitches().then(function (problem) {
+        saveError = problem;
+        if (!problem && changed) { swSaved = copy(sw); swSavedAt = Date.now(); }
+        render();
+        return loadPorts();
+      });
     });
   });
 

@@ -1,6 +1,11 @@
-## Beta 2: a real ncSender switch (no controller output), and three safety options to try
+## Beta 3: set up the main-screen switch in the plugin window
 
 This is a **test version**. The stable version is still [0.3.2](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest). Everything works as in 0.3.2 until you turn one of the new options on: they are all **off** by default, and your settings are kept.
+
+### ✨ New in beta 3: the switch is set up in the plugin window
+- Under **Switch on the main screen** each device now has its own fields: a switch to show it, the **name** on it, and **Hold for 1 second to switch** (worth having for the vacuum pump, where a stray tap lets go of the work). Press Save and the switch is on the main screen and the pendant
+- The window writes the entry to ncSender's Auxiliary Outputs for you; your other outputs are left as they are. ncSender's own Settings list shows it after a reload
+- Needs ncSender 2.0.246 / ncSender Pro 2.0.347 or newer; older versions keep the controller-output way
 
 ### ✨ New in beta 2: the switch no longer borrows a controller output
 - With **ncSender 2.0.246 / ncSender Pro 2.0.347** or newer, the dust extractor and the vacuum pump are registered with ncSender as outputs of their own (`pluginContext.outputs`). They are listed in **Settings → Auxiliary Outputs** as **Dust Extractor** and **Vacuum Pump**: add a switch for them there and it appears on the main screen and the pendant
@@ -20,4 +25,4 @@ This is a **test version**. The stable version is still [0.3.2](https://github.c
 - Going back: install the 0.3.2 zip over this one. Your settings stay
 
 ### 📦 Install
-Download `com.community.shellydustextractor_v0.4.0-beta.2.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
+Download `com.community.shellydustextractor_v0.4.0-beta.3.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
