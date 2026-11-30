@@ -28,7 +28,19 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window: one tab for the dust extractor, one for the vacuum pump](docs/window.png)
+#### New in the 0.4 beta
+
+A test version with these additions is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases) (0.4.0-beta.3). The stable version is still 0.3.2.
+
+- **Real ncSender switches:** each device is an output of its own on the main screen and the pendant, and shows the Shelly's real state. No M64 output is borrowed any more (ncSender 2.0.246 / Pro 2.0.347 or newer).
+- **Set up in the plugin window:** turn the switch on, name it, and ask for a 1-second hold if you like.
+- **Safety timer:** the extractor switches off by itself if ncSender or its computer stops.
+- **Job pause:** a feed hold if a device doesn't start, or goes off while a job is cutting.
+- **Check at job start:** a notice, or a paused job, if the vacuum pump is off.
+
+The safety options are off until you turn them on. The steps further down are for the stable version; the beta's own instructions are in the [beta branch](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/tree/beta#readme).
+
+![The plugin window in the 0.4 beta: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
 
 #### Install
 
