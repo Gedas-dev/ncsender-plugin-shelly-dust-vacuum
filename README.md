@@ -61,9 +61,11 @@ All three are off until you turn them on.
 
 #### Wiring
 
-![Wiring a Shelly 1 Gen3 and a Shelly 1 Mini Gen3 in EU cable colours, with the terminals in the same order as on each device: brown live to L and I, O to the load, blue neutral, green-yellow earth straight to the load. SW is not used.](docs/wiring.png)
+![Wiring a Shelly 1 (Gen3 or Gen4) and a Shelly 1 Mini (Gen3 or Gen4) in EU cable colours, with the terminals in the same order as on each device: brown live to L and I, O to the load, blue neutral, green-yellow earth straight to the load. SW is not used.](docs/wiring.png)
 
 No wall switch is needed: the SW terminal stays empty.
+
+The Gen4 versions are wired the same as the Gen3: same terminals, in the same order. Even so, go by the labels printed on your own device.
 
 The picture uses European cable colours: brown live, blue neutral, green-yellow earth. In the USA and Canada the same connections are black (hot), white (neutral) and green or bare (ground). The Shelly itself runs on 110 to 240 V AC.
 
