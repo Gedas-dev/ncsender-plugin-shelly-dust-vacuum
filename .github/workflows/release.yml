@@ -3,9 +3,12 @@ name: Build and Release Plugin
 # Publishes the plugin zip as a GitHub release.
 # The version comes from plugin/manifest.json: bump it, edit latest_release.md,
 # push to main, and release v<version> is created with the zip attached.
+# The beta branch publishes test versions (0.4.0-beta.1 and the like) as
+# pre-releases; it refuses a version without a "-", so a stable release can
+# only come from main.
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
     paths:
       - 'plugin/**'
       - 'tests/**'
@@ -31,6 +34,13 @@ jobs:
           if grep -n 'pluginContext\.log(' plugin/commands.js; then
             echo "plugin/commands.js must not call pluginContext.log()"
             exit 1
+          fi
+          VERSION="$(jq -r '.version' plugin/manifest.json)"
+          if [ "$GITHUB_REF_NAME" != "main" ]; then
+            case "$VERSION" in
+              *-*) ;;
+              *) echo "Only main publishes a stable version; $GITHUB_REF_NAME needs one like 0.4.0-beta.1 (got $VERSION)"; exit 1 ;;
+            esac
           fi
 
       - name: Get plugin info

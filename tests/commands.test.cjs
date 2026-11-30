@@ -58,6 +58,7 @@ function boot(saved, opts) {
   h.advance = (ms) => { for (let t = 0; t < ms; t += 500) { h.now += 500; h.interval.fn(); } };
   // Answer every waiting request the way a healthy Shelly would. Each Shelly (host) remembers its own relay.
   h.outputs = {};
+  h.timers = {};           // the flip-back timer each Shelly is running, if any
   const hostOf = (url) => url.replace(/^http:\/\//, '').replace(/\/.*$/, '');
   const waitingFor = (host) => h.requests.filter((r) => !r.answered && (!host || hostOf(r.url) === host));
   h.answer = (output, host) => {
@@ -65,8 +66,17 @@ function boot(saved, opts) {
     waiting.forEach((r) => {
       r.answered = true;
       const at = hostOf(r.url);
-      if (r.url.indexOf('Switch.Set') >= 0) { h.outputs[at] = /on=true/.test(r.url); r.done({ ok: true, status: 200, body: '{"was_on":false}', error: null }); }
-      else if (r.url.indexOf('Switch.GetStatus') >= 0) r.done({ ok: true, status: 200, body: JSON.stringify({ id: 0, output: output === undefined ? !!h.outputs[at] : output }), error: null });
+      if (r.url.indexOf('Switch.Set') >= 0) {
+        h.outputs[at] = /on=true/.test(r.url);
+        const after = /toggle_after=(\d+)/.exec(r.url);
+        h.timers[at] = after ? { timer_started_at: h.now / 1000, timer_duration: Number(after[1]) } : null;
+        r.done({ ok: true, status: 200, body: '{"was_on":false}', error: null });
+      }
+      else if (r.url.indexOf('Switch.GetStatus') >= 0) {
+        const on = output === undefined ? !!h.outputs[at] : output;
+        if (!on) h.timers[at] = null;
+        r.done({ ok: true, status: 200, body: JSON.stringify(Object.assign({ id: 0, output: on }, h.timers[at] || {})), error: null });
+      }
       else if (r.url.indexOf('GetDeviceInfo') >= 0) r.done({ ok: true, status: 200, body: '{"name":null,"id":"shelly1g3-aabbcc","model":"S3SW-001X16EU","gen":3,"app":"S1G3","auth_en":false}', error: null });
     });
     return waiting.length;
@@ -80,7 +90,10 @@ function boot(saved, opts) {
   return h;
 }
 
-const CFG = { host: '192.168.1.50', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1 };
+const CFG = {
+  host: '192.168.1.50', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
+  watchdog: false, guard: false, needed: 'no'
+};
 const PIN = Object.assign({}, CFG, { panelPin: 1, offDelaySec: 0 });
 // Both devices, as 0.3 saves them: dust extractor on P0, vacuum pump (by hand only) on P1.
 const DUST = '192.168.1.50', PUMP = '192.168.1.51';
@@ -376,8 +389,8 @@ test('the window: save, and a bad address is refused', () => {
   st = h.ask({ action: 'save', settings: { host: 'http://10.0.0.7/', channel: '1', enabled: true, trigger: 'nonsense', offDelaySec: '9999', notify: false } });
   assert.strictEqual(st.saveError, null);
   assert.strictEqual(h.stored.version, 2);
-  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1 });
-  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1 });
+  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
+  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
   h.send('M4');
   assert.deepStrictEqual(h.sets(), ['id=1&on=true']);
   assert.ok(/^http:\/\/10\.0\.0\.7\/rpc\//.test(h.requests[h.requests.length - 1].url));
@@ -587,7 +600,7 @@ test('settings saved by 0.1 / 0.2 become the dust extractor; the pump starts emp
   const h = boot(Object.assign({}, CFG, { panelPin: 2 }));
   const all = h.ask().all;
   assert.deepStrictEqual(all.devices.dust.settings, Object.assign({}, CFG, { panelPin: 2 }));
-  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1 });
+  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
   assert.strictEqual(all.devices.pump.title, 'Vacuum pump');
 });
 
@@ -700,6 +713,271 @@ test('testing an address is per device', () => {
   h.ask({ action: 'test', host: '192.168.1.99' }, 'pump');
   assert.strictEqual(h.ask({}, 'pump').test.state, 'working');
   assert.strictEqual(h.ask({}, 'dust').test.state, 'idle');
+});
+
+/* ---------- 0.4 beta: the safety options ---------- */
+
+const TIMED = 'id=0&on=true&toggle_after=90';
+const job = (h) => { h.state.machineStatus = 'Run'; h.state.jobStatus = 'running'; };
+
+test('watchdog: a switch-on carries a 90 s timer, renewed about every 30 s while it runs', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.send('M3 S18000');
+  assert.deepStrictEqual(h.sets(), [TIMED]);
+  h.answer();
+  assert.strictEqual(h.ask({}).watchdog.armed, true);
+  // Each renewal follows the Shelly's own word that it is on.
+  for (let i = 0; i < 80; i++) { h.advance(500); h.answer(); }
+  const sets = h.sets();
+  assert.ok(sets.length === 2 || sets.length === 3, 'renewed once or twice in 40 s: ' + sets.length);
+  sets.forEach((q) => assert.strictEqual(q, TIMED));
+  assert.strictEqual(h.sent.length, 0, 'nothing is sent to the controller for it');
+});
+
+test('watchdog: switching off sends a plain off, and nothing is renewed afterwards', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true, offDelaySec: 0 }));
+  h.send('M3'); h.answer();
+  h.send('M5');
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED, 'id=0&on=false']);
+  for (let i = 0; i < 200; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED, 'id=0&on=false']);
+  assert.strictEqual(h.ask({}).watchdog.armed, false);
+});
+
+test('watchdog: a relay switched off elsewhere is never switched back on by a renewal', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.send('M3'); h.answer();
+  h.outputs[DUST] = false;            // the wall switch, the Shelly app
+  for (let i = 0; i < 200; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED]);
+  assert.strictEqual(h.ask({}).relay.output, false);
+});
+
+test('watchdog: a relay found running (switched on elsewhere) gets the timer too', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.outputs[DUST] = true;
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED]);
+});
+
+test('watchdog: turned off in the settings while it runs, the timer is taken away', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.send('M3'); h.answer();
+  assert.strictEqual(h.ask({ action: 'save', settings: Object.assign({}, CFG, { watchdog: false }) }).saveError, null);
+  for (let i = 0; i < 10; i++) { h.answer(); h.advance(500); }
+  h.answer();
+  assert.deepStrictEqual(h.sets(), [TIMED, 'id=0&on=true']);
+  assert.strictEqual(h.timers[DUST], null);
+  for (let i = 0; i < 200; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED, 'id=0&on=true'], 'and it is left alone after that');
+});
+
+test('watchdog: turned on in the settings while it runs, the timer is set at once', () => {
+  const h = boot(CFG);
+  h.send('M3'); h.answer();
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { watchdog: true }) });
+  for (let i = 0; i < 6; i++) { h.answer(); h.advance(500); }
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', TIMED]);
+});
+
+test('watchdog: never for the vacuum pump, whatever is saved', () => {
+  const both = JSON.parse(JSON.stringify(BOTH));
+  both.devices.pump.watchdog = true;
+  const h = boot(both);
+  assert.strictEqual(h.ask({}, 'pump').settings.watchdog, false);
+  assert.strictEqual(h.ask({}, 'pump').canTimer, false);
+  h.ask({ action: 'save', settings: { pump: Object.assign({}, both.devices.pump, { watchdog: true }) } });
+  assert.strictEqual(h.stored.devices.pump.watchdog, false);
+  h.ask({ action: 'on' }, 'pump'); h.answer();
+  for (let i = 0; i < 200; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(PUMP), ['id=0&on=true']);
+});
+
+test('watchdog: an off asked for while a renewal is on its way still goes out, after it', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.send('M3'); h.answer();
+  // Up to the renewal being sent, but not answered.
+  let guardCount = 0;
+  while (h.sets().length < 2 && guardCount++ < 200) { h.advance(500); h.requests.filter((r) => !r.answered && r.url.indexOf('GetStatus') >= 0).length && h.answer(); }
+  assert.deepStrictEqual(h.sets(), [TIMED, TIMED]);
+  h.ask({ action: 'off' });
+  assert.deepStrictEqual(h.sets(), [TIMED, TIMED], 'one at a time');
+  h.answer();
+  assert.deepStrictEqual(h.sets(), [TIMED, TIMED, 'id=0&on=false']);
+  h.answer();
+  assert.strictEqual(h.outputs[DUST], false);
+});
+
+test('guard: a job is paused when the extractor does not switch on', () => {
+  const h = boot(Object.assign({}, CFG, { guard: true }));
+  job(h); h.advance(500);
+  h.send('M3 S18000');
+  h.fail();                                   // 1st
+  assert.deepStrictEqual(h.sent, []);
+  h.advance(3000); h.fail();                  // 2nd
+  assert.deepStrictEqual(h.sent, []);
+  h.advance(3000); h.fail();                  // 3rd
+  assert.deepStrictEqual(h.sent, ['!']);
+  assert.ok(h.notices.some((n) => /^Job paused: the dust extractor didn't switch on/.test(n.title)));
+  // It keeps trying, and pauses only once.
+  h.state.jobStatus = 'paused'; h.state.machineStatus = 'Hold';
+  for (let i = 0; i < 5; i++) { h.advance(3000); h.fail(); }
+  assert.deepStrictEqual(h.sent, ['!']);
+});
+
+test('guard: off (the default), a failed switch-on never pauses a job', () => {
+  const h = boot(CFG);
+  job(h); h.advance(500);
+  h.send('M3');
+  for (let i = 0; i < 20; i++) { h.fail(); h.advance(3000); }
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('guard: a job is paused when the extractor is switched off elsewhere while cutting', () => {
+  const h = boot(Object.assign({}, CFG, { guard: true }));
+  job(h); h.advance(500);
+  h.send('M3'); h.answer();
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, []);
+  h.outputs[DUST] = false;
+  // A guarded job is looked at every 2 s, not every 10.
+  for (let i = 0; i < 6; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, ['!']);
+  assert.ok(h.notices.some((n) => n.title === 'Job paused: the dust extractor went off'));
+});
+
+test('guard: switching it off here (window, main-screen switch, M5) is not a fault', () => {
+  const h = boot(Object.assign({}, PIN, { guard: true }));
+  job(h); h.advance(500);
+  h.send('M3'); h.answer();
+  h.ask({ action: 'off' }); h.answer();
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  h.send('M64 P1'); h.answer();
+  h.send('M65 P1'); h.answer();
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent.filter((c) => c === '!'), []);
+  assert.strictEqual(h.notices.length, 0);
+});
+
+test('guard: nothing is paused when no job runs, or in Check mode', () => {
+  let h = boot(Object.assign({}, CFG, { guard: true }));
+  h.send('M3'); h.answer();                   // typed by hand, no job
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, []);
+  h = boot(Object.assign({}, CFG, { guard: true }));
+  h.ask({ action: 'on' }); h.answer();
+  h.state.machineStatus = 'Check'; h.state.jobStatus = 'running'; h.advance(500);
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('guard + watchdog: a Shelly out of reach for 45 s pauses the job, before its timer runs out', () => {
+  const h = boot(Object.assign({}, CFG, { guard: true, watchdog: true }));
+  job(h); h.advance(500);
+  h.send('M3'); h.answer();
+  for (let i = 0; i < 80; i++) { h.advance(500); h.fail(); }      // 40 s
+  assert.deepStrictEqual(h.sent, []);
+  for (let i = 0; i < 20; i++) { h.advance(500); h.fail(); }      // 50 s
+  assert.deepStrictEqual(h.sent, ['!']);
+  assert.ok(h.notices.some((n) => n.title === "Job paused: the dust extractor can't be reached"));
+});
+
+test('guard without watchdog: a Shelly out of reach alone does not pause (it keeps running)', () => {
+  const h = boot(Object.assign({}, CFG, { guard: true }));
+  job(h); h.advance(500);
+  h.send('M3'); h.answer();
+  for (let i = 0; i < 240; i++) { h.advance(500); h.fail(); }
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('guard: the vacuum pump going off during a job pauses it too', () => {
+  const both = JSON.parse(JSON.stringify(BOTH));
+  both.devices.pump.guard = true;
+  const h = boot(both);
+  h.ask({ action: 'on' }, 'pump'); h.answer();
+  job(h); h.advance(500); h.answer();
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  h.outputs[PUMP] = false;
+  for (let i = 0; i < 6; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent.filter((c) => c === '!'), ['!']);
+  assert.ok(h.notices.some((n) => n.title === 'Job paused: the vacuum pump went off'));
+});
+
+test('check at job start: a pump that is off gives a notice, or a paused job', () => {
+  ['warn', 'pause'].forEach((needed) => {
+    const both = JSON.parse(JSON.stringify(BOTH));
+    both.devices.pump.needed = needed;
+    const h = boot(both);
+    h.advance(500); h.answer();
+    job(h); h.advance(500);
+    h.answer();
+    const n = h.notices.filter((x) => x.title === 'The vacuum pump is off');
+    assert.strictEqual(n.length, 1, needed);
+    assert.deepStrictEqual(h.sent.filter((c) => c === '!'), needed === 'pause' ? ['!'] : [], needed);
+    assert.ok(needed === 'pause' ? /paused/.test(n[0].message) : /without it/.test(n[0].message));
+    // Once per job start.
+    for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+    assert.strictEqual(h.notices.filter((x) => x.title === 'The vacuum pump is off').length, 1);
+  });
+});
+
+test('check at job start: asks the Shelly afresh, so a pump just switched on at the wall passes', () => {
+  const both = JSON.parse(JSON.stringify(BOTH));
+  both.devices.pump.needed = 'pause';
+  const h = boot(both);
+  h.advance(500); h.answer();                  // seen off
+  h.outputs[PUMP] = true;                      // switched on at the wall a moment before the job
+  job(h); h.advance(500); h.answer();
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent.filter((c) => c === '!'), []);
+  assert.strictEqual(h.notices.length, 0);
+});
+
+test('check at job start: a pump that can not be asked is reported as such', () => {
+  const both = JSON.parse(JSON.stringify(BOTH));
+  both.devices.pump.needed = 'pause';
+  const h = boot(both);
+  h.advance(500); h.answer();
+  job(h); h.advance(500);
+  h.fail(null, PUMP); h.answer();
+  assert.ok(h.notices.some((n) => n.title === "Can't check the vacuum pump"));
+  assert.deepStrictEqual(h.sent.filter((c) => c === '!'), ['!']);
+});
+
+test('check at job start: not in Check mode, not when off in the settings, not for a device switched automatically', () => {
+  const both = JSON.parse(JSON.stringify(BOTH));
+  both.devices.pump.needed = 'pause';
+  let h = boot(both);
+  h.advance(500); h.answer();
+  h.state.machineStatus = 'Check'; h.state.jobStatus = 'running';
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.notices.length, 0);
+  h = boot(BOTH);
+  h.advance(500); h.answer(); job(h);
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.notices.length, 0);
+  h = boot(Object.assign({}, CFG, { needed: 'pause' }));      // the extractor follows the spindle
+  h.advance(500); h.answer(); job(h);
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.notices.length, 0);
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('settings from 0.3 load unchanged, with every safety option off', () => {
+  const old = JSON.parse(JSON.stringify(BOTH));
+  ['dust', 'pump'].forEach((k) => { delete old.devices[k].watchdog; delete old.devices[k].guard; delete old.devices[k].needed; });
+  const h = boot(old);
+  ['dust', 'pump'].forEach((k) => {
+    const s = h.ask({}, k).settings;
+    assert.strictEqual(s.watchdog, false); assert.strictEqual(s.guard, false); assert.strictEqual(s.needed, 'no');
+    assert.strictEqual(s.host, old.devices[k].host); assert.strictEqual(s.panelPin, old.devices[k].panelPin);
+  });
+  h.send('M3'); h.answer();
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'exactly what 0.3 sent');
 });
 
 let failed = 0;

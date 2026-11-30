@@ -4,6 +4,8 @@
 
 **Version 0.3.2** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
+> **Beta branch.** This is 0.4.0-beta.1, a test version with three safety options (all off by default): a timer that switches the extractor off if ncSender stops, a job pause if a device stops running, and a check of the vacuum pump when a job starts. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.3.2.
+
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.

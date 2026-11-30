@@ -66,6 +66,8 @@
   .sde-log .on em { color: var(--sde-ok); }
   .sde-log span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sde-log small { color: var(--sde-text2); flex: none; }
+  .sde-beta { font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--sde-accent); border: 1.5px solid var(--sde-accent); border-radius: 6px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
+  .sde-kv + .sde-hint { margin-top: -8px; }
   .sde-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--sde-border); }
 
   @media (max-width: 560px) { .sde-two { grid-template-columns: 1fr; } }
@@ -132,6 +134,23 @@
         <span class="sde-hint" id="sde-auto-out"></span>
         <div class="sde-kv"><span id="sde-notify-label">Tell me when the Shelly can't be switched</span>
           <button class="sde-switch" id="sde-notify" type="button" role="switch" aria-checked="true" aria-labelledby="sde-notify-label"></button></div>
+      </div>
+
+      <div class="sde-card">
+        <div><b>Safety</b><span class="sde-beta">Beta</span></div>
+        <div class="sde-kv" id="sde-watchdog-row"><span id="sde-watchdog-label">Switch off by itself if ncSender stops</span>
+          <button class="sde-switch" id="sde-watchdog" type="button" role="switch" aria-checked="false" aria-labelledby="sde-watchdog-label"></button></div>
+        <span class="sde-hint" id="sde-watchdog-out"></span>
+        <div class="sde-kv"><span id="sde-guard-label">Pause the job if it stops running</span>
+          <button class="sde-switch" id="sde-guard" type="button" role="switch" aria-checked="false" aria-labelledby="sde-guard-label"></button></div>
+        <span class="sde-hint" id="sde-guard-out"></span>
+        <label class="sde-field" id="sde-needed-row">When a job starts
+          <select class="sde-input" id="sde-needed">
+            <option value="no">Don't check</option>
+            <option value="warn">Tell me if it is off</option>
+            <option value="pause">Pause the job if it is off</option>
+          </select>
+        </label>
       </div>
 
       <div class="sde-card">
@@ -223,6 +242,7 @@
     $('sde-channel').value = f.channel;
     $('sde-delay').value = f.offDelaySec;
     $('sde-trigger').value = f.trigger;
+    $('sde-needed').value = f.needed;
     renderPins();
   }
 
@@ -230,6 +250,7 @@
     var f = forms[cur], was = saved[cur];
     f.host = $('sde-host').value.trim();
     f.trigger = $('sde-trigger').value;
+    f.needed = $('sde-needed').value;
     var delay = parseInt($('sde-delay').value, 10);
     f.offDelaySec = isFinite(delay) ? Math.min(600, Math.max(0, delay)) : was.offDelaySec;
     var channel = parseInt($('sde-channel').value, 10);
@@ -371,6 +392,25 @@
     cls($('sde-auto-out'), 'sde-hint' + (cur === 'pump' && f.enabled ? ' bad' : ''));
     text($('sde-auto-out'), auto);
 
+    // Safety. The watchdog is not offered for a device that must not stop by a timer (the pump).
+    var wd = d.watchdog || { sec: 90, armed: false, renewedSecAgo: null };
+    $('sde-watchdog-row').hidden = $('sde-watchdog-out').hidden = !d.canTimer;
+    $('sde-watchdog').setAttribute('aria-checked', f.watchdog ? 'true' : 'false');
+    var wmsg = 'The Shelly gets a ' + wd.sec + '-second timer that ncSender keeps renewing while ' + w.it + ' runs. If ncSender or its computer stops, ' + w.it + ' switches off by itself within ' + wd.sec + ' seconds.';
+    var wc = 'sde-hint';
+    if (d.settings.watchdog && f.watchdog && r.output === true) {
+      if (wd.armed) { wc += ' good'; wmsg = 'Timer running on the Shelly · renewed ' + wd.renewedSecAgo + ' s ago'; }
+      else wmsg = 'Setting the timer on the Shelly…';
+    }
+    cls($('sde-watchdog-out'), wc);
+    text($('sde-watchdog-out'), wmsg);
+    $('sde-guard').setAttribute('aria-checked', f.guard ? 'true' : 'false');
+    text($('sde-guard-out'), cur === 'pump'
+      ? 'If the pump goes off while a job is cutting, the job is paused (feed hold) within a few seconds and you are told.'
+      : 'If ' + w.it + " doesn't start, or goes off while a job is cutting, the job is paused (feed hold) and you are told. Resume once it runs again.");
+    // Checking at job start is for a device you switch yourself.
+    $('sde-needed-row').hidden = f.enabled;
+
     var t = d.test, c = 'sde-hint', msg = "The Shelly's IP address on your network. Reserve it in your router so it doesn't change.";
     if (tested[cur] && t.state === 'working') msg = 'Looking for a Shelly at ' + t.host + '…';
     else if (tested[cur] && t.state === 'error') { c += ' bad'; msg = t.error; }
@@ -414,13 +454,15 @@
     render();
   });
 
-  ['sde-host', 'sde-channel', 'sde-delay', 'sde-trigger', 'sde-pin'].forEach(function (id) {
+  ['sde-host', 'sde-channel', 'sde-delay', 'sde-trigger', 'sde-pin', 'sde-needed'].forEach(function (id) {
     var onEdit = function () { if (forms) { read(); saveError = null; if (id === 'sde-pin') renderPins(); renderSave(); } };
     $(id).addEventListener('input', onEdit);
     $(id).addEventListener('change', onEdit);
   });
   $('sde-enabled').addEventListener('click', function () { if (forms) { forms[cur].enabled = !forms[cur].enabled; saveError = null; render(); } });
   $('sde-notify').addEventListener('click', function () { if (forms) { forms[cur].notify = !forms[cur].notify; saveError = null; render(); } });
+  $('sde-watchdog').addEventListener('click', function () { if (forms) { forms[cur].watchdog = !forms[cur].watchdog; saveError = null; render(); } });
+  $('sde-guard').addEventListener('click', function () { if (forms) { forms[cur].guard = !forms[cur].guard; saveError = null; render(); } });
 
   $('sde-save').addEventListener('click', function () {
     if (!forms) return;
