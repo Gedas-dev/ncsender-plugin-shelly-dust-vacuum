@@ -8,3 +8,5 @@ Switches a **dust extractor** and a **vacuum pump** through Shelly relays on you
 • **Check at job start.** A notice, or a paused job, if the vacuum pump is off
 
 The safety options are off until you turn them on.
+
+⚠️ **Check the amps first.** A Shelly 1 Gen3 switches up to 16 A and a Shelly 1 Mini Gen3 up to 8 A (at 240 V AC). A motor draws several times its rated current for a moment when it starts: if your extractor or pump is close to the relay's limit, let the Shelly switch a contactor instead.
