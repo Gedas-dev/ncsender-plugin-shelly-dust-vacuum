@@ -30,7 +30,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 #### New in the 0.4 beta
 
-A test version with these additions is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases) (0.4.0-beta.3). The stable version is still 0.3.2.
+A test version with these additions is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases). The stable version is still 0.3.2.
 
 - **Real ncSender switches:** each device is an output of its own on the main screen and the pendant, and shows the Shelly's real state. No M64 output is borrowed any more (ncSender 2.0.246 / Pro 2.0.347 or newer).
 - **Set up in the plugin window:** turn the switch on, name it, and ask for a 1-second hold if you like.
