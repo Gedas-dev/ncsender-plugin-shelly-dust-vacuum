@@ -31,6 +31,18 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The plugin window: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
 
+#### New in the 0.5 beta: mist coolant and laser air assist
+
+A test version with two more devices is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases). The stable version is still 0.4.0.
+
+- **Mist coolant:** on at M7, off right at M9, so it can go off and on between operations. A wait of a few seconds after switching on lets the mist reach the cutter before the cut.
+- **Air assist:** on while the laser runs (ncSender Pro in laser mode), or on M8 if your laser program sends that for air.
+- Each has its own tab, Shelly, safety options and ncSender switch, like the extractor and the pump.
+
+It has only been tested against a simulated ncSender so far, not on a real machine: try it on an air cut first. The beta's own instructions are in the [beta branch](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/tree/beta#readme).
+
+![The plugin window in the 0.5 beta, with tabs for mist coolant and air assist](docs/window-mist-air.png)
+
 #### Install
 
 1. Download the zip from the [latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest). In ncSender open **Settings → Plugins → Install Plugin** and choose it. Do not unzip it.
