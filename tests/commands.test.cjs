@@ -54,7 +54,7 @@ function boot(saved, opts) {
     req = Object.assign({}, req || {});
     key = key || req.device || 'dust';
     if (req.action && req.action !== 'save' && !req.device) req.device = key;
-    if (req.action === 'save' && req.settings && !req.settings.dust && !req.settings.pump) req.settings = { [key]: req.settings };
+    if (req.action === 'save' && req.settings && !['dust', 'pump', 'mist', 'air'].some((k) => req.settings[k])) req.settings = { [key]: req.settings };
     const full = JSON.parse(vm.runInContext('JSON.stringify(onRequest(' + JSON.stringify(req) + '))', sandbox));
     if (!full.devices) return full;
     return Object.assign({}, full.devices[key], { version: full.version, saveError: full.saveError, all: full });
@@ -63,8 +63,13 @@ function boot(saved, opts) {
     const cmds = [{ command: text, isOriginal: true, displayCommand: null, meta: null }];
     const out = sandbox.onBeforeCommand(cmds, Object.assign({ jobRunning: false, laserMode: false, lineNumber: 0, sourceId: 'client' }, ctx || {}), {});
     assert.strictEqual(out, cmds, 'onBeforeCommand must hand back the same commands');
-    assert.strictEqual(out.length, 1);
-    assert.strictEqual(out[0].command, text);
+    assert.strictEqual(out[0].command, text, 'the line itself is never changed');
+    assert.strictEqual(out[0].isOriginal, true);
+    // The only thing ever added is a dwell after it (startWaitSec).
+    const added = out.slice(1).map((c) => c.command);
+    added.forEach((c, n) => { assert.ok(/^G4 P\d+$/.test(c), 'only a dwell may be added: ' + c); assert.strictEqual(out[n + 1].isOriginal, false); });
+    assert.ok(added.length <= 1);
+    return added;
   };
   h.advance = (ms) => { for (let t = 0; t < ms; t += 500) { h.now += 500; h.interval.fn(); } };
   // Answer every waiting request the way a healthy Shelly would. Each Shelly (host) remembers its own relay.
@@ -103,7 +108,7 @@ function boot(saved, opts) {
 
 const CFG = {
   host: '192.168.1.50', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
-  watchdog: false, guard: false, needed: 'no'
+  watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0
 };
 const PIN = Object.assign({}, CFG, { panelPin: 1, offDelaySec: 0 });
 // Both devices, as 0.3 saves them: dust extractor on P0, vacuum pump (by hand only) on P1.
@@ -374,7 +379,7 @@ test('the window: status, switch by hand, a switch made elsewhere', () => {
   const h = boot(CFG);
   let st = h.ask();
   assert.strictEqual(st.version, 2);
-  assert.deepStrictEqual(st.all.order, ['dust', 'pump']);
+  assert.deepStrictEqual(st.all.order, ['dust', 'pump', 'mist', 'air']);
   assert.deepStrictEqual(st.settings, CFG);
   assert.strictEqual(st.relay.output, null);
   h.answer(true);                          // someone switched it on at the wall
@@ -400,8 +405,8 @@ test('the window: save, and a bad address is refused', () => {
   st = h.ask({ action: 'save', settings: { host: 'http://10.0.0.7/', channel: '1', enabled: true, trigger: 'nonsense', offDelaySec: '9999', notify: false } });
   assert.strictEqual(st.saveError, null);
   assert.strictEqual(h.stored.version, 2);
-  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
-  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
+  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
+  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
   h.send('M4');
   assert.deepStrictEqual(h.sets(), ['id=1&on=true']);
   assert.ok(/^http:\/\/10\.0\.0\.7\/rpc\//.test(h.requests[h.requests.length - 1].url));
@@ -611,7 +616,7 @@ test('settings saved by 0.1 / 0.2 become the dust extractor; the pump starts emp
   const h = boot(Object.assign({}, CFG, { panelPin: 2 }));
   const all = h.ask().all;
   assert.deepStrictEqual(all.devices.dust.settings, Object.assign({}, CFG, { panelPin: 2 }));
-  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no' });
+  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
   assert.strictEqual(all.devices.pump.title, 'Vacuum pump');
 });
 
@@ -1130,6 +1135,179 @@ test('outputs: a host that throws from register or setState never stops the plug
   b.advance(500); b.answer();
   b.send('M3'); b.answer();
   assert.deepStrictEqual(b.sets(DUST), ['id=0&on=true']);
+});
+
+/* ---------- 0.5 beta: mist coolant and air assist ---------- */
+
+const MIST = '192.168.1.52', AIR = '192.168.1.53';
+const FOUR = (over) => ({ version: 2, devices: Object.assign({
+  dust: Object.assign({}, CFG, { offDelaySec: 0 }),
+  mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', offDelaySec: 0 }),
+  air: Object.assign({}, CFG, { host: AIR, trigger: 'laser', offMode: 'now', offDelaySec: 0 })
+}, over || {}) });
+const LASER = { laserMode: true };
+
+test('four devices: mist coolant and air assist start empty, with their own defaults', () => {
+  const h = boot(BOTH);
+  const mist = h.ask({}, 'mist'), air = h.ask({}, 'air');
+  assert.strictEqual(mist.title, 'Mist coolant'); assert.strictEqual(air.title, 'Air assist');
+  assert.strictEqual(mist.settings.host, ''); assert.strictEqual(air.settings.host, '');
+  assert.strictEqual(mist.settings.trigger, 'mist'); assert.strictEqual(air.settings.trigger, 'laser');
+  assert.strictEqual(mist.settings.offMode, 'now'); assert.strictEqual(air.settings.offMode, 'now');
+  assert.strictEqual(mist.canTimer, true); assert.strictEqual(air.canTimer, true);
+  // What 0.4 saved is untouched: the extractor still waits for the machine.
+  assert.strictEqual(h.ask({}).settings.offMode, 'rest');
+  assert.strictEqual(h.ask({}, 'pump').settings.offMode, 'rest');
+  assert.strictEqual(h.ask({}).settings.startWaitSec, 0);
+  h.send('M7'); h.send('M3', LASER);
+  assert.deepStrictEqual(h.sets(MIST).concat(h.sets(AIR)), [], 'a device without an address does nothing');
+});
+
+test('mist coolant: on at M7, off right at M9 while the machine is still cutting', () => {
+  const h = boot(FOUR());
+  job(h); h.advance(500); h.answer();
+  h.send('M3 S18000'); h.answer();
+  assert.deepStrictEqual(h.sets(MIST), []);
+  h.send('M7');
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true']);
+  h.answer();
+  h.send('M9');
+  h.advance(500);
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true', 'id=0&on=false'], 'no waiting for the machine to rest');
+  h.answer();
+  // And on again for the next operation, in the same job.
+  h.send('M7'); h.answer();
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true', 'id=0&on=false', 'id=0&on=true']);
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true'], 'the extractor is not touched by coolant codes');
+});
+
+test('mist coolant: "keep running afterwards" still applies, and a new M7 cancels the switch-off', () => {
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', offDelaySec: 3 }) }));
+  job(h); h.advance(500); h.answer();
+  h.send('M7'); h.answer();
+  h.send('M9');
+  h.advance(2500);
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true']);
+  h.advance(1000);
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true', 'id=0&on=false']);
+  h.answer();
+  h.send('M7'); h.answer(); h.send('M9'); h.advance(1000); h.send('M7'); h.answer();
+  h.advance(5000); h.answer();
+  assert.strictEqual(h.sets(MIST).filter((q) => q === 'id=0&on=false').length, 1, 'the second off never went out');
+});
+
+test('"off right away" also holds for a stopped job, an alarm and a lost controller', () => {
+  ['stopped', 'alarm', 'disconnect'].forEach((what) => {
+    const h = boot(FOUR());
+    job(h); h.advance(500); h.answer();
+    h.send('M7'); h.answer();
+    if (what === 'stopped') h.state.jobStatus = 'stopped';     // the machine is still "Run" for a moment
+    if (what === 'alarm') h.state.machineStatus = 'Alarm';
+    if (what === 'disconnect') h.state.connected = false;
+    h.advance(1000);
+    assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true', 'id=0&on=false'], what);
+  });
+});
+
+test('the extractor keeps waiting for the machine to rest, as before', () => {
+  const h = boot(FOUR());
+  job(h); h.advance(500); h.answer();
+  h.send('M3'); h.answer(); h.send('M5');
+  h.advance(5000); h.answer();
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true'], 'still moving');
+  h.state.machineStatus = 'Idle'; h.advance(2500);
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true', 'id=0&on=false']);
+});
+
+test('laser trigger: air assist follows M3 / M4 only in laser mode; the spindle trigger only outside it', () => {
+  let h = boot(FOUR());
+  h.advance(500); h.answer();
+  h.send('M4 S500', LASER);
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true']);
+  assert.deepStrictEqual(h.sets(DUST), [], 'the extractor does not start for the laser');
+  h.answer();
+  h.send('M5', LASER); h.advance(500);
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true', 'id=0&on=false']);
+  h = boot(FOUR());
+  h.advance(500); h.answer();
+  h.send('M3 S18000');
+  assert.deepStrictEqual(h.sets(AIR), [], 'the air assist does not start for the spindle');
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+});
+
+test('air assist can follow the coolant code a laser program sends instead (M8, off at M9)', () => {
+  const h = boot(FOUR({ air: Object.assign({}, CFG, { host: AIR, trigger: 'flood', offMode: 'now', offDelaySec: 0 }) }));
+  h.advance(500); h.answer();
+  h.send('M8', LASER); h.answer();
+  h.send('M9', LASER); h.advance(500);
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true', 'id=0&on=false']);
+});
+
+test('start wait: a dwell is added after M7 so the mist arrives first, and only then', () => {
+  const cfg = () => FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', offDelaySec: 0, startWaitSec: 2 }) });
+  let h = boot(cfg());
+  h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('G1 X10 F500'), []);
+  assert.deepStrictEqual(h.send('M3 S18000'), [], 'not for the spindle');
+  assert.deepStrictEqual(h.send('M7'), ['G4 P2']);
+  h.answer();
+  assert.deepStrictEqual(h.send('M7'), [], 'it is running already: no second wait');
+  assert.deepStrictEqual(h.send('M9'), []);
+  h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('N40 M07 (mist)'), ['G4 P2'], 'and again after it was off');
+  // Never with the beam on, never in a Check run, never for a device that isn't set up.
+  h = boot(cfg()); h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('M7', LASER), []);
+  h = boot(cfg()); h.advance(500); h.answer(); h.state.machineStatus = 'Check';
+  assert.deepStrictEqual(h.send('M7'), []);
+  h = boot(FOUR({ mist: Object.assign({}, CFG, { host: '', trigger: 'mist', startWaitSec: 2 }) })); h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('M7'), []);
+  // Not for a trigger that isn't coolant, whatever is saved.
+  h = boot(Object.assign({}, CFG, { startWaitSec: 5 })); h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('M3 S1000'), []);
+  // Capped at 10 seconds.
+  h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', startWaitSec: 99 }) })); h.advance(500); h.answer();
+  assert.deepStrictEqual(h.send('M7'), ['G4 P10']);
+});
+
+test('start wait: the dwell goes after the whole command, and other commands in the batch are kept in order', () => {
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', startWaitSec: 3 }) }));
+  h.advance(500); h.answer();
+  const mk = (c) => ({ command: c, isOriginal: true, displayCommand: null, meta: null });
+  const cmds = [mk('G0 Z5'), mk('M7\nG1 X1 F100'), mk('G1 X2')];
+  const out = h.sb.onBeforeCommand(cmds, { laserMode: false }, {});
+  assert.deepStrictEqual(Array.from(out).map((c) => c.command), ['G0 Z5', 'M7\nG1 X1 F100', 'G4 P3', 'G1 X2']);
+});
+
+test('mist coolant and air assist: a switch in ncSender, the safety timer, and no two devices on one relay', () => {
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', watchdog: true }) }), NEW);
+  h.advance(500); h.answer();
+  assert.strictEqual(h.outs.mist.name, 'Mist Coolant');
+  assert.strictEqual(h.outs.air.name, 'Air Assist');
+  h.flip('mist', true);
+  assert.deepStrictEqual(h.sets(MIST), [TIMED]);
+  h.answer();
+  h.flip('air', true); h.answer();
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true']);
+  const st = h.ask({ action: 'save', settings: { air: Object.assign({}, CFG, { host: MIST }) } }, 'air');
+  assert.ok(/same Shelly relay/.test(st.saveError), st.saveError);
+});
+
+test('settings saved by 0.4 load unchanged', () => {
+  const old = JSON.parse(JSON.stringify(BOTH));
+  ['dust', 'pump'].forEach((k) => { delete old.devices[k].offMode; delete old.devices[k].startWaitSec; });
+  old.devices.dust.watchdog = true; old.devices.pump.needed = 'pause';
+  const h = boot(old);
+  assert.strictEqual(h.ask({}).settings.watchdog, true);
+  assert.strictEqual(h.ask({}).settings.offMode, 'rest');
+  assert.strictEqual(h.ask({}, 'pump').settings.needed, 'pause');
+  assert.strictEqual(h.ask({}, 'pump').settings.host, PUMP);
+  // Saving one device keeps the others, old and new.
+  h.ask({ action: 'save', settings: { mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now' }) } }, 'mist');
+  assert.strictEqual(h.stored.devices.dust.host, DUST);
+  assert.strictEqual(h.stored.devices.pump.host, PUMP);
+  assert.strictEqual(h.stored.devices.mist.host, MIST);
+  assert.strictEqual(h.stored.devices.air.host, '');
 });
 
 let failed = 0;

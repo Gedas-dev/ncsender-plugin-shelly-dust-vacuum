@@ -4,6 +4,8 @@
 
 **Version 0.4.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
+> **Beta branch.** This is 0.5.0-beta.1, a test version that adds **mist coolant** and **laser air assist** as a third and fourth device. It has only been tested against a simulated ncSender so far. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.4.0.
+
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.
@@ -16,6 +18,8 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 >
 > - **Shelly 1 Gen3:** up to 16 A
 > - **Shelly 1 Mini Gen3:** up to 8 A
+>
+> On low-voltage DC (a 12 or 24 V valve) the limits are lower: 10 A at 30 V for the Shelly 1 Gen3 and 5 A at 30 V for the Mini. A DC solenoid valve also needs a flyback diode across its coil.
 >
 > Read the amps (A) on the rating plate of your dust extractor or pump, or divide its watts by your mains voltage. On 120 V the same machine draws about twice the amps it does on 230 V, so a relay that is big enough in Europe can be too small in North America:
 >

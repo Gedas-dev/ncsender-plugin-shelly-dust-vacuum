@@ -1,19 +1,20 @@
-## What's Changed
+## Beta: mist coolant and laser air assist
+
+This is a **test version**. The stable version is [0.4.0](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest). The dust extractor and the vacuum pump work as in 0.4.0, and your settings are kept.
 
 ### ✨ New
-- **Real ncSender switches.** The dust extractor and the vacuum pump are now outputs of the plugin's own: each gets a switch on the main screen and the pendant that shows the Shelly's real state, however it was switched. No `M64` / `M65` output is borrowed any more. Needs ncSender 2.0.246 / ncSender Pro 2.0.347 or newer
-- **Set up in the plugin window.** Under **Switch on the main screen** turn the switch on, name it, and ask for a 1-second hold if you like (worth having for the vacuum pump, where a stray tap lets go of the work). Press Save and it is there
-- **In a macro or a program:** `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on, `... 0)` off; `pump` for the vacuum pump
-- **Safety timer** (dust extractor): the Shelly gets a 90-second timer that ncSender keeps renewing. If ncSender or its computer stops, the extractor switches off by itself
-- **Job pause:** a feed hold and a notice if a device doesn't switch on, or goes off while a job is cutting
-- **Check at job start** (a device you switch yourself, such as the vacuum pump): a notice, or a paused job, if it is off
+- **Two more devices**, each on its own tab with its own Shelly, settings, safety options and ncSender switch: **Mist coolant** and **Air assist**. A tab does nothing until you give it a Shelly address
+- **Mist coolant** follows `M7` (off at `M9`) and switches off right at the stop code, so it can go off and on between operations
+- **Wait after switching on** (coolant triggers): the job dwells for up to 10 seconds after `M7` / `M8`, so the mist reaches the cutter before the cut. Never in laser mode
+- **Air assist** has a new trigger, **The laser**: on at `M3` / `M4` while ncSender Pro is in laser mode, off at `M5`. If your laser program sends `M8` for air instead, choose **Flood coolant**
+- **Switch off** is a choice on every tab: once the machine has stopped moving (the extractor's way), or right at the stop code
 
 ### ℹ️ Notes
-- **Check the amps first.** A Shelly 1 Gen3 switches up to 16 A and a Shelly 1 Mini Gen3 up to 8 A, whatever your mains voltage. On 120 V (USA, Canada) the same machine draws about twice the amps it does on 230 V, and a motor draws several times its rated amps for a moment when it starts. If your extractor or pump is close to the relay's limit, let the Shelly switch a contactor instead
-- The three safety options are off until you turn them on, and your settings are kept
-- The job pause and the check at job start have so far only been tested against a simulated ncSender: try them on an air cut first. A paused job is a feed hold: the spindle keeps turning
-- A switch set up the old way (a spare controller output) keeps working until you move it: turn on the new switch in the plugin window, pick **No switch** for the old output, Save, then delete the old `M64` entry in Settings → Auxiliary Outputs
-- On an ncSender older than 2.0.246 / Pro 2.0.347 the switch still works through a spare controller output, as before
+- Not yet run on a real machine: everything new here has only been tested against a simulated ncSender. Try it on an air cut first
+- "Right at the stop code" can be a moment early, because ncSender sends the code a little ahead of the cut. Add a few seconds of **Keep running afterwards** if it is
+- A Wi-Fi relay reacts in a fraction of a second and is not tied to the motion: fine per job or per operation, not for anything that must follow single moves
+- **Check the amps first**, also for a valve or a small compressor. On low-voltage DC the limits are lower: 10 A at 30 V for a Shelly 1 Gen3, 5 A at 30 V for a Shelly 1 Mini Gen3. A DC solenoid valve needs a flyback diode across its coil
+- Going back: install the 0.4.0 zip over this one. Your settings stay
 
 ### 📦 Install
-Download `com.community.shellydustextractor_v0.4.0.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
+Download `com.community.shellydustextractor_v0.5.0-beta.1.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.

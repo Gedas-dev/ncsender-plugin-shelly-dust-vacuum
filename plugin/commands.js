@@ -1,8 +1,8 @@
 /**
- * Shelly Dust & Vacuum: switches two Shelly relays (Gen2 or newer, e.g.
- * Shelly 1 Gen3, Shelly 1 Mini Gen3), one for the dust extractor and one for
- * the vacuum pump. Each has its own Shelly, its own settings and, if wanted,
- * its own switch on ncSender's main screen.
+ * Shelly Dust & Vacuum: switches up to four Shelly relays (Gen2 or newer,
+ * e.g. Shelly 1 Gen3, Shelly 1 Mini Gen3): a dust extractor, a vacuum pump,
+ * mist coolant and a laser's air assist. Each has its own Shelly, its own
+ * settings and, if wanted, its own switch on ncSender's main screen.
  *
  * Runs in ncSender's plugin engine, so:
  *  - no fetch: a Shelly is reached through pluginContext.http, which needs
@@ -23,6 +23,19 @@
  *  - Also OFF when a job is stopped, on an alarm, a soft reset, or when the
  *    controller disconnects (each of those stops the spindle without an M5).
  * A device that is not switched automatically is only ever switched by hand.
+ *
+ * Mist coolant and air assist differ from the extractor in two ways, both
+ * settings of any device:
+ *  - "offMode: now" switches off as soon as the stop code is sent (plus the
+ *    delay) instead of waiting for the machine to rest, so the device can go
+ *    off and on between operations. The stop code is sent a little ahead of
+ *    the cut, so it can be a moment early: the delay makes up for that.
+ *  - "startWaitSec" (coolant triggers only) adds a dwell (G4) after the
+ *    start code, so the mist reaches the cutter before the cut begins. This
+ *    is the one place this file adds a line to what is sent. Never in laser
+ *    mode, where a dwell with the beam on would burn.
+ * The "laser" trigger follows M3/M4 only while ncSender is in laser mode
+ * (the spindle trigger does the opposite).
  *
  * Three safety options, all off unless turned on in the window:
  *  - "watchdog" (dust extractor only): every switch-on carries a 90-second
@@ -69,19 +82,24 @@ var TRIGGERS = {
   spindle: { on: [3, 4], off: [5, 2, 30], started: 'Spindle started', stopped: 'Spindle stopped' },
   flood: { on: [8], off: [9, 2, 30], started: 'Flood coolant on', stopped: 'Coolant off' },
   mist: { on: [7], off: [9, 2, 30], started: 'Mist coolant on', stopped: 'Coolant off' },
+  laser: { on: [3, 4], off: [5, 2, 30], started: 'Laser started', stopped: 'Laser stopped' },
   job: null
 };
+var MAX_START_WAIT = 10;       // seconds
 
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
 // It must never stop by a timer either: no watchdog for it.
 var KINDS = [
-  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true },
-  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false }
+  { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true, trigger: 'spindle', offMode: 'rest' },
+  { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false, trigger: 'spindle', offMode: 'rest' },
+  // These two follow their own codes, and go off with them rather than with the machine.
+  { key: 'mist', name: 'mist coolant', title: 'Mist coolant', label: 'Mist Coolant', enabled: true, timer: true, trigger: 'mist', offMode: 'now' },
+  { key: 'air', name: 'air assist', title: 'Air assist', label: 'Air Assist', enabled: true, timer: true, trigger: 'laser', offMode: 'now' }
 ];
 
 var DEFAULTS = {
   host: '', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
-  watchdog: false, guard: false, needed: 'no'
+  watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0
 };
 
 function newDevice(kind) {
@@ -92,6 +110,7 @@ function newDevice(kind) {
     label: kind.label,     // its name in ncSender's list of outputs
     autoByDefault: kind.enabled,
     canTimer: !!kind.timer,
+    preset: { trigger: kind.trigger || DEFAULTS.trigger, offMode: kind.offMode || DEFAULTS.offMode },
     cfg: null,
     // The relay as last heard from, and what is still to be sent to it.
     relay: {
@@ -199,20 +218,23 @@ function clampInt(value, lo, hi, fallback) {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function sanitize(raw, autoByDefault, canTimer) {
+function sanitize(raw, autoByDefault, canTimer, preset) {
   var src = raw && typeof raw === 'object' ? raw : {};
   var auto = autoByDefault === undefined ? DEFAULTS.enabled : !!autoByDefault;
+  var first = preset || DEFAULTS;
   return {
     host: cleanHost(src.host),
     channel: clampInt(src.channel, 0, 7, DEFAULTS.channel),
     enabled: src.enabled === undefined ? auto : !!src.enabled,
-    trigger: typeof src.trigger === 'string' && TRIGGERS.hasOwnProperty(src.trigger) ? src.trigger : DEFAULTS.trigger,
+    trigger: typeof src.trigger === 'string' && TRIGGERS.hasOwnProperty(src.trigger) ? src.trigger : first.trigger,
     offDelaySec: clampInt(src.offDelaySec, 0, 600, DEFAULTS.offDelaySec),
     notify: src.notify === undefined ? DEFAULTS.notify : !!src.notify,
     panelPin: clampInt(src.panelPin, -1, 15, DEFAULTS.panelPin),
     watchdog: canTimer !== false && !!src.watchdog,
     guard: !!src.guard,
-    needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed
+    needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed,
+    offMode: src.offMode === 'rest' || src.offMode === 'now' ? src.offMode : first.offMode,
+    startWaitSec: clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec)
   };
 }
 
@@ -223,7 +245,7 @@ function readSaved(saved) {
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
     var raw = byKey ? byKey[d.key] : (d.key === 'dust' ? saved : null);
-    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer);
+    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer, d.preset);
   }
   return out;
 }
@@ -595,8 +617,10 @@ function startDevice(d, why) {
 function stopDevice(d, why) {
   if (d.auto.pendingOff || d.auto.offAt) return;
   if (!believedOn(d)) return;
-  d.auto.pendingOff = Date.now();
   d.auto.offWhy = why;
+  // "now": the stop itself counts, not the machine coming to rest.
+  if (d.cfg.offMode === 'now') d.auto.offAt = Date.now() + d.cfg.offDelaySec * 1000;
+  else d.auto.pendingOff = Date.now();
 }
 
 /** Switched by hand (the window or the main-screen switch): at once, no waiting for the machine. */
@@ -625,6 +649,7 @@ function inspect(commands, context) {
   for (var i = 0; i < commands.length; i++) {
     var text = commands[i] ? commands[i].command : null;
     if (typeof text !== 'string') continue;
+    var wait = 0;              // seconds to dwell after this command (mist reaching the cutter)
     // Most lines are moves: skip them without taking them apart.
     if (text.indexOf('M') < 0 && text.indexOf('m') < 0 && text.indexOf(RESET) < 0) continue;
     var lines = text.split('\n');
@@ -662,15 +687,27 @@ function inspect(commands, context) {
           var trigger = triggerOf(d);
           if (!trigger) continue;
           if (trigger.on.indexOf(code) >= 0) {
-            // In laser mode M3/M4 fire the laser; a check-mode run cuts nothing.
-            if (d.cfg.trigger === 'spindle' && context && context.laserMode) continue;
+            // In laser mode M3/M4 fire the laser, not the spindle; a check-mode run cuts nothing.
+            var lasing = !!(context && context.laserMode);
+            if (d.cfg.trigger === 'spindle' && lasing) continue;
+            if (d.cfg.trigger === 'laser' && !lasing) continue;
             if (machineIs(serverState(), 'check')) continue;
+            // Only where it is off (or being switched off): a second M7 while it runs needs no wait.
+            var running = d.relay.target === true || (d.relay.target === null && d.relay.known === true);
+            if (d.cfg.startWaitSec > 0 && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
+              wait = Math.max(wait, d.cfg.startWaitSec);
+            }
             startDevice(d, trigger.started + ' (M' + code + ')');
           } else if (trigger.off.indexOf(code) >= 0) {
             stopDevice(d, trigger.stopped + ' (M' + code + ')');
           }
         }
       }
+    }
+    if (wait > 0) {
+      var dwell = 'G4 P' + wait;
+      commands.splice(i + 1, 0, { command: dwell, displayCommand: dwell + '  (wait for the coolant)', isOriginal: false, meta: {} });
+      i++;                     // the line just added is not looked at
     }
   }
 }
@@ -799,7 +836,7 @@ function saveSettings(raw) {
     d = devices[i];
     var given = src[d.key] && typeof src[d.key] === 'object' ? src[d.key] : d.cfg;
     var typed = given.host !== undefined && given.host !== null ? String(given.host).trim() : '';
-    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer);
+    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer, d.preset);
     if (typed && !next[d.key].host) return d.title + ": that isn't an IP address or host name.";
   }
   // Two devices on one relay, or on one switch, would fight over it.
