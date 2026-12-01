@@ -12,7 +12,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Safety options:** the extractor switches itself off if ncSender stops, and a job is paused if a device isn't running.
 
 > [!WARNING]
-> **Check the amps before you wire anything.** Every Shelly relay can only switch so much current, whatever your mains voltage: **16 A** for a Shelly 1 or 1PM, **8 A** for a Mini, **10 A per channel** for a 2PM. Gen3 and Gen4 are the same. All models are listed under [Shelly relays and their limits](#shelly-relays-and-their-limits).
+> **Check the amps before you wire anything.** Every Shelly relay can only switch so much current, whatever your mains voltage: **16 A** for a Shelly 1 or 1PM, **8 A** for a Mini, **10 A per channel** for a 2PM. Gen3 and Gen4 are the same. They are listed under [Shelly relays and their limits](#shelly-relays-and-their-limits); do your own research for your exact device.
 >
 > Read the amps (A) on the rating plate of your dust extractor or pump, or divide its watts by your mains voltage. On 120 V the same machine draws about twice the amps it does on 230 V, so a relay that is big enough in Europe can be too small in North America:
 >
@@ -74,28 +74,19 @@ The picture uses European cable colours: brown live, blue neutral, green-yellow 
 
 #### Shelly relays and their limits
 
-Any Shelly of generation 2 or newer with a relay works with this plugin: Plus, Pro, Gen3 and Gen4. These are Shelly's own figures. Only the Shelly 1 Mini Gen3 has been run with the plugin so far; the others use the same local interface.
+Shelly's own figures for the Gen3 and Gen4 relays. Only the Shelly 1 Mini Gen3 has been run with the plugin so far; the others use the same local interface.
 
 | Shelly | Switches up to, on mains | On DC, up to 30 V |
 |---|---|---|
-| 1 Gen3, 1 Gen4, Plus 1 | 16 A | 10 A |
-| 1PM Gen3, 1PM Gen4, Plus 1PM | 16 A | 10 A |
+| 1 Gen3, 1 Gen4 | 16 A | 10 A |
+| 1PM Gen3, 1PM Gen4 | 16 A | 10 A |
 | 1 Mini Gen3, 1 Mini Gen4 | 8 A | 5 A |
 | 1PM Mini Gen3, 1PM Mini Gen4 | 8 A | mains only |
 | 2PM Gen3 | 10 A per channel, 16 A in total | 10 A |
-| Plus 2PM | 10 A per channel, 16 A in total | not given |
-| Pro 1, Pro 1PM | 16 A | mains only |
-| Pro 2, Pro 2PM | 16 A per channel, 25 A in total | mains only |
-| Pro 3 | 16 A per channel, 48 A in total | mains only |
-| Pro 4PM | 16 A per channel, 40 A in total | mains only |
 | Plug S Gen3 | 12 A (2500 W) | mains only |
 | Plug M Gen3 | 13 A (3000 W) | mains only |
 
-- **North American versions can be lower:** 15 A for the Pro 1, 12.5 A per channel for the Pro 2, 8 A per channel for the Plus 2PM UL. Go by the label on your device.
-- **Several devices on one Shelly:** give each tab the same address and its own relay channel. A 2PM must be set to switch mode, not cover mode.
-- **A low-voltage valve** (12 or 24 V DC) needs a flyback diode across its coil.
-- **These do not work:** Shelly Wave (Z-Wave only), Plug PM Gen3 (it measures but has no relay), and first-generation Shelly. The 1L and 2L Gen3 are for lights (200 W), not for motors.
-- **Not in the table?** Look for "Max. switching current" on your device's page at shelly.com.
+**Do your own research before you buy or wire anything.** This table is a starting point, not a guarantee. Other models (Plus, Pro) and versions sold in other countries have their own limits. Check the label and Shelly's data sheet for your exact device against the rating plate of your machine.
 
 #### Good to know
 
