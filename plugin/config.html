@@ -124,12 +124,12 @@
               <option value="spindle">The spindle (M3 / M4, off at M5)</option>
               <option value="flood">Flood coolant (M8, off at M9)</option>
               <option value="mist">Mist coolant (M7, off at M9)</option>
-              <option value="laser">The laser (M3 / M4 in laser mode, off at M5)</option>
+              <option value="laser">The laser (M3 / M4, off at M5)</option>
               <option value="job">Every job (start to end)</option>
             </select>
           </label>
-          <label class="sde-field">Keep running afterwards
-            <span class="sde-unit"><input class="sde-input" id="sde-delay" type="number" min="0" max="600" step="1" inputmode="numeric"> seconds</span>
+          <label class="sde-field" id="sde-wait-row">Wait after switching on
+            <span class="sde-unit"><input class="sde-input" id="sde-wait" type="number" min="0" max="10" step="1" inputmode="numeric"> seconds</span>
           </label>
           <label class="sde-field">Switch off
             <select class="sde-input" id="sde-offmode">
@@ -137,8 +137,8 @@
               <option value="now">Right at the stop code</option>
             </select>
           </label>
-          <label class="sde-field" id="sde-wait-row">Wait after switching on
-            <span class="sde-unit"><input class="sde-input" id="sde-wait" type="number" min="0" max="10" step="1" inputmode="numeric"> seconds</span>
+          <label class="sde-field">Keep running afterwards
+            <span class="sde-unit"><input class="sde-input" id="sde-delay" type="number" min="0" max="600" step="1" inputmode="numeric"> seconds</span>
           </label>
         </div>
         <span class="sde-hint" id="sde-auto-out"></span>

@@ -9,6 +9,9 @@ This is a **test version**. The stable version is [0.4.0](https://github.com/Ged
 - **Air assist** has a new trigger, **The laser**: on at `M3` / `M4` while ncSender Pro is in laser mode, off at `M5`. If your laser program sends `M8` for air instead, choose **Flood coolant**
 - **Switch off** is a choice on every tab: once the machine has stopped moving (the extractor's way), or right at the stop code
 
+### 🔧 Fixed in beta 3
+- The four fields under **Switch it automatically** now read across: **Switch on with** sits beside **Wait after switching on**, and **Switch off** beside **Keep running afterwards**. Before, the two right-hand fields were in each other's place. Only the layout changed; what each field does is the same
+
 ### ℹ️ Notes
 - Not yet run on a real machine: everything new here has only been tested against a simulated ncSender. Try it on an air cut first
 - "Right at the stop code" can be a moment early, because ncSender sends the code a little ahead of the cut. Add a few seconds of **Keep running afterwards** if it is
@@ -17,4 +20,4 @@ This is a **test version**. The stable version is [0.4.0](https://github.com/Ged
 - Going back: install the 0.4.0 zip over this one. Your settings stay
 
 ### 📦 Install
-Download `com.community.shellydustextractor_v0.5.0-beta.2.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
+Download `com.community.shellydustextractor_v0.5.0-beta.3.zip` below. In ncSender open Settings → Plugins → Install Plugin and choose it. Do not unzip it.
