@@ -1,10 +1,10 @@
-<img src="plugin/icon.png" width="96" align="right" alt="Plugin icon: a cyclone dust collector and a vacuum gauge">
+<img src="plugin/icon.png" width="96" align="right" alt="Plugin icon: a dust cyclone, a vacuum gauge, air and mist">
 
 ### Shelly Dust & Vacuum for ncSender
 
 **Version 0.4.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
-> **Beta branch.** This is 0.5.0-beta.3, a test version that adds **mist coolant** and **laser air assist** as a third and fourth device. It has only been tested against a simulated ncSender so far. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.4.0.
+> **Beta branch.** This is 0.5.0-beta.4, a test version that adds **mist coolant** and **laser air assist** as a third and fourth device. It has only been tested against a simulated ncSender so far. Get it from the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases); the stable version is 0.4.0.
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
 

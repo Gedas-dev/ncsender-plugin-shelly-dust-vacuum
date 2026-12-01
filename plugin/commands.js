@@ -30,10 +30,11 @@
  *    delay) instead of waiting for the machine to rest, so the device can go
  *    off and on between operations. The stop code is sent a little ahead of
  *    the cut, so it can be a moment early: the delay makes up for that.
- *  - "startWaitSec" (coolant triggers only) adds a dwell (G4) after the
- *    start code, so the mist reaches the cutter before the cut begins. This
- *    is the one place this file adds a line to what is sent. Never in laser
- *    mode, where a dwell with the beam on would burn.
+ *  - "startWaitSec" (the mist coolant device only, on a coolant trigger) adds
+ *    a dwell (G4) after the start code, so the mist reaches the cutter before
+ *    the cut begins. This is the one place this file adds a line to what is
+ *    sent. Never in laser mode, where a dwell with the beam on would burn;
+ *    and never for the air assist, which is a laser's device.
  * The "laser" trigger follows M3/M4 only while ncSender is in laser mode
  * (the spindle trigger does the opposite).
  *
@@ -93,7 +94,7 @@ var KINDS = [
   { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true, trigger: 'spindle', offMode: 'rest' },
   { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false, trigger: 'spindle', offMode: 'rest' },
   // These two follow their own codes, and go off with them rather than with the machine.
-  { key: 'mist', name: 'mist coolant', title: 'Mist coolant', label: 'Mist Coolant', enabled: true, timer: true, trigger: 'mist', offMode: 'now' },
+  { key: 'mist', name: 'mist coolant', title: 'Mist coolant', label: 'Mist Coolant', enabled: true, timer: true, trigger: 'mist', offMode: 'now', wait: true },
   { key: 'air', name: 'air assist', title: 'Air assist', label: 'Air Assist', enabled: true, timer: true, trigger: 'laser', offMode: 'now' }
 ];
 
@@ -110,6 +111,7 @@ function newDevice(kind) {
     label: kind.label,     // its name in ncSender's list of outputs
     autoByDefault: kind.enabled,
     canTimer: !!kind.timer,
+    canWait: !!kind.wait,  // may add a dwell after its start code (mist coolant only)
     preset: { trigger: kind.trigger || DEFAULTS.trigger, offMode: kind.offMode || DEFAULTS.offMode },
     cfg: null,
     // The relay as last heard from, and what is still to be sent to it.
@@ -218,7 +220,7 @@ function clampInt(value, lo, hi, fallback) {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function sanitize(raw, autoByDefault, canTimer, preset) {
+function sanitize(raw, autoByDefault, canTimer, preset, canWait) {
   var src = raw && typeof raw === 'object' ? raw : {};
   var auto = autoByDefault === undefined ? DEFAULTS.enabled : !!autoByDefault;
   var first = preset || DEFAULTS;
@@ -234,7 +236,7 @@ function sanitize(raw, autoByDefault, canTimer, preset) {
     guard: !!src.guard,
     needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed,
     offMode: src.offMode === 'rest' || src.offMode === 'now' ? src.offMode : first.offMode,
-    startWaitSec: clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec)
+    startWaitSec: canWait === false ? 0 : clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec)
   };
 }
 
@@ -245,7 +247,7 @@ function readSaved(saved) {
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
     var raw = byKey ? byKey[d.key] : (d.key === 'dust' ? saved : null);
-    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer, d.preset);
+    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer, d.preset, d.canWait);
   }
   return out;
 }
@@ -694,7 +696,7 @@ function inspect(commands, context) {
             if (machineIs(serverState(), 'check')) continue;
             // Only where it is off (or being switched off): a second M7 while it runs needs no wait.
             var running = d.relay.target === true || (d.relay.target === null && d.relay.known === true);
-            if (d.cfg.startWaitSec > 0 && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
+            if (d.canWait && d.cfg.startWaitSec > 0 && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
               wait = Math.max(wait, d.cfg.startWaitSec);
             }
             startDevice(d, trigger.started + ' (M' + code + ')');
@@ -706,8 +708,11 @@ function inspect(commands, context) {
     }
     if (wait > 0) {
       var dwell = 'G4 P' + wait;
-      commands.splice(i + 1, 0, { command: dwell, displayCommand: dwell + '  (wait for the coolant)', isOriginal: false, meta: {} });
-      i++;                     // the line just added is not looked at
+      // A list that can't take a line loses the wait, nothing else: the rest is still looked at.
+      try {
+        commands.splice(i + 1, 0, { command: dwell, displayCommand: dwell + '  (wait for the coolant)', isOriginal: false, meta: {} });
+        i++;                   // the line just added is not looked at
+      } catch (e) { log('start wait: ' + (e && e.message ? e.message : e)); }
     }
   }
 }
@@ -836,7 +841,7 @@ function saveSettings(raw) {
     d = devices[i];
     var given = src[d.key] && typeof src[d.key] === 'object' ? src[d.key] : d.cfg;
     var typed = given.host !== undefined && given.host !== null ? String(given.host).trim() : '';
-    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer, d.preset);
+    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer, d.preset, d.canWait);
     if (typed && !next[d.key].host) return d.title + ": that isn't an IP address or host name.";
   }
   // Two devices on one relay, or on one switch, would fight over it.
@@ -903,6 +908,7 @@ function statusOf(d, now) {
       timer: d.relay.timer
     },
     canTimer: d.canTimer,
+    canWait: d.canWait,
     output: { registered: d.out.registered, name: d.label, command: outputCommand(d) },
     watchdog: {
       sec: WATCHDOG_SEC,

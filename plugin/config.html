@@ -502,6 +502,8 @@
     // A wait is for coolant that has to reach the cutter; nothing else gets one.
     var coolant = f.trigger === 'mist' || f.trigger === 'flood';
     $('sde-wait').disabled = !f.enabled || !coolant;
+    // Only the mist coolant can wait. The cell stays in place (unseen) so the rows still read across.
+    $('sde-wait-row').style.visibility = d.canWait ? '' : 'hidden';
     var auto;
     if (cur === 'pump') {
       auto = f.enabled ? 'Careful with a vacuum table: whenever this switches the pump off (a spindle stop, an alarm, a stopped job), the work is let go.'
@@ -513,8 +515,8 @@
         : f.offMode === 'now' ? 'It switches off when the stop code is sent, plus the seconds above. That code is sent a little ahead of the cut: add a few seconds if it goes off early.'
         : 'It switches off once the machine has stopped moving, plus the seconds above' + (cur === 'dust' ? ' to clear the hose.' : '.');
       if (f.trigger === 'laser') auto += ' The laser trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 for air, and choose Flood coolant here.';
-      if (coolant && f.startWaitSec > 0) auto += ' The job waits ' + f.startWaitSec + ' s after the start code (a G4 dwell), so ' + w.it + ' is there before the cut. Never in laser mode.';
-      else if (!coolant && f.startWaitSec > 0) auto += ' The wait after switching on is only used with a coolant trigger.';
+      if (d.canWait && coolant && f.startWaitSec > 0) auto += ' The job waits ' + f.startWaitSec + ' s after the start code (a G4 dwell), so ' + w.it + ' is there before the cut. Do not use the wait on a laser: a pause with the beam on burns the work.';
+      else if (d.canWait && !coolant && f.startWaitSec > 0) auto += ' The wait after switching on is only used with a coolant trigger.';
     }
     cls($('sde-auto-out'), 'sde-hint' + (cur === 'pump' && f.enabled ? ' bad' : ''));
     text($('sde-auto-out'), auto);

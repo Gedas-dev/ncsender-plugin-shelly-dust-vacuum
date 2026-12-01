@@ -1310,6 +1310,109 @@ test('settings saved by 0.4 load unchanged', () => {
   assert.strictEqual(h.stored.devices.air.host, '');
 });
 
+/* ---------- 0.5.0: checks added before the stable release ---------- */
+
+test('start wait: only the mist coolant device can add one; the air assist and the extractor never do', () => {
+  const h = boot(FOUR({
+    dust: Object.assign({}, CFG, { trigger: 'flood', startWaitSec: 5 }),
+    air: Object.assign({}, CFG, { host: AIR, trigger: 'flood', offMode: 'now', startWaitSec: 5 })
+  }));
+  h.advance(500); h.answer();
+  assert.strictEqual(h.ask({}, 'air').settings.startWaitSec, 0, 'a saved wait is dropped');
+  assert.strictEqual(h.ask({}).settings.startWaitSec, 0);
+  assert.strictEqual(h.ask({}, 'air').canWait, false);
+  assert.strictEqual(h.ask({}, 'mist').canWait, true);
+  assert.deepStrictEqual(h.send('M8'), [], 'no dwell: this could be a laser');
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true'], 'it still switches on');
+  // Saving one from the window is refused the same way.
+  h.ask({ action: 'save', settings: { air: Object.assign({}, CFG, { host: AIR, trigger: 'flood', startWaitSec: 7 }) } }, 'air');
+  assert.strictEqual(h.stored.devices.air.startWaitSec, 0);
+});
+
+test('start wait: even a wait that got past the settings check is not used by another device', () => {
+  const h = boot(FOUR({ air: Object.assign({}, CFG, { host: AIR, trigger: 'flood', offMode: 'now' }) }));
+  h.advance(500); h.answer();
+  const air = Array.from(h.sb.devices).filter((d) => d.key === 'air')[0];
+  assert.ok(air, 'the device list is reachable from the test');
+  air.cfg.startWaitSec = 5;                      // as if a later change forgot the settings check
+  assert.deepStrictEqual(h.send('M8'), []);
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true']);
+});
+
+test('start wait: a command list that can not take a line loses the wait and nothing else', () => {
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', startWaitSec: 3 }) }));
+  h.advance(500); h.answer();
+  const mk = (c) => ({ command: c, isOriginal: true, displayCommand: null, meta: null });
+  const cmds = Object.freeze([mk('M7'), mk('M3 S18000')]);
+  let out;
+  assert.doesNotThrow(() => { out = h.sb.onBeforeCommand(cmds, { laserMode: false }, {}); });
+  assert.strictEqual(out, cmds);
+  assert.strictEqual(out.length, 2);
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true'], 'the mist still starts');
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true'], 'and the line after it is still seen');
+});
+
+test('settings: junk in the new fields falls back to the safe value', () => {
+  const junk = (v) => FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'nonsense', offMode: v, startWaitSec: v }) });
+  [-5, 'abc', null, {}, NaN, undefined].forEach((v) => {
+    const s = boot(junk(v)).ask({}, 'mist').settings;
+    assert.strictEqual(s.startWaitSec, 0, String(v));
+    assert.strictEqual(s.offMode, 'now', 'the mist preset: ' + String(v));
+    assert.strictEqual(s.trigger, 'mist');
+  });
+  assert.strictEqual(boot(Object.assign({}, CFG, { offMode: 'sideways' })).ask({}).settings.offMode, 'rest', 'the extractor keeps waiting for the machine');
+});
+
+test('laser trigger: nothing in a Check run, and a soft reset switches the air off', () => {
+  let h = boot(FOUR());
+  h.advance(500); h.answer();
+  h.state.machineStatus = 'Check';
+  h.send('M4 S500', LASER);
+  assert.deepStrictEqual(h.sets(AIR), []);
+  h = boot(FOUR());
+  h.advance(500); h.answer();
+  h.send('M4 S500', LASER); h.answer();
+  h.send('\u0018', LASER); h.advance(500);
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true', 'id=0&on=false']);
+});
+
+test('a whole milling job with all four devices set up: each follows its own code, nothing else is touched', () => {
+  const h = boot(FOUR({
+    pump: Object.assign({}, CFG, { host: PUMP, enabled: false }),
+    mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', offDelaySec: 0, startWaitSec: 2 })
+  }));
+  h.advance(500); h.answer();
+  h.ask({ action: 'on' }, 'pump'); h.answer();                 // the work is clamped by hand
+  job(h); h.advance(500); h.answer();
+  const added = [];
+  ['G21 G90', 'M3 S18000', 'M7', 'G1 X50 F1200', 'G1 Y50', 'M9', 'G0 Z10', 'M7', 'G1 X0', 'M9', 'M5', 'M30'].forEach((line) => {
+    added.push(...h.send(line)); h.advance(500); h.answer();
+  });
+  assert.deepStrictEqual(added, ['G4 P2', 'G4 P2'], 'one wait for each time the mist starts, nothing else added');
+  assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true', 'id=0&on=false', 'id=0&on=true', 'id=0&on=false']);
+  assert.deepStrictEqual(h.sets(AIR), [], 'no laser: the air assist stays off');
+  assert.deepStrictEqual(h.sets(PUMP), ['id=0&on=true'], 'the pump is never switched off by the job');
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true'], 'the extractor waits for the machine');
+  h.state.machineStatus = 'Idle'; h.state.jobStatus = 'completed';
+  for (let i = 0; i < 8; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true', 'id=0&on=false']);
+  assert.deepStrictEqual(h.sets(PUMP), ['id=0&on=true']);
+  assert.deepStrictEqual(h.sent, [], 'nothing was sent to the controller behind the job');
+  assert.strictEqual(h.notices.length, 0);
+});
+
+test('a whole laser job: the air assist follows the beam, the spindle devices stay off, no line is added', () => {
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', startWaitSec: 3 }) }));
+  h.advance(500); h.answer();
+  job(h); h.advance(500); h.answer();
+  const added = [];
+  ['G21 G90', 'M4 S0', 'M7', 'G1 X50 S400 F3000', 'M9', 'M5', 'M2'].forEach((line) => { added.push(...h.send(line, LASER)); h.advance(500); h.answer(); });
+  assert.deepStrictEqual(added, [], 'never a dwell with the beam on');
+  assert.deepStrictEqual(h.sets(AIR), ['id=0&on=true', 'id=0&on=false']);
+  assert.deepStrictEqual(h.sets(DUST), []);
+  assert.deepStrictEqual(h.sent, []);
+});
+
 let failed = 0;
 tests.forEach((t) => {
   try { t.fn(); console.log('ok   ' + t.name); }
