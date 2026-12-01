@@ -1,15 +1,17 @@
-<img src="plugin/icon.png" width="96" align="right" alt="Plugin icon: a cyclone dust collector and a vacuum gauge">
+<img src="plugin/icon.png" width="96" align="right" alt="Plugin icon: a dust cyclone, a vacuum gauge, air and mist">
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.4.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.5.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
-An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor** and a **vacuum pump** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant.
+An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
+- **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter before the cut.
+- **Air assist:** on while the laser runs, or on M8 from your laser program.
 - **A real ncSender switch** for each, on the main screen and the pendant. It shows the Shelly's real state and borrows no controller output.
-- **Safety options:** the extractor switches itself off if ncSender stops, and a job is paused if a device isn't running.
+- **Safety options:** a device switches itself off if ncSender stops, and a job is paused if a device isn't running.
 
 > [!WARNING]
 > **Check the amps before you wire anything.** Every Shelly relay can only switch so much current, whatever your mains voltage: **16 A** for a Shelly 1 or 1PM, **8 A** for a Mini, **10 A per channel** for a 2PM. Gen3 and Gen4 are the same. They are listed under [Shelly relays and their limits](#shelly-relays-and-their-limits); do your own research for your exact device.
@@ -26,19 +28,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window: one tab for the dust extractor, one for the vacuum pump, each with its safety options and its main-screen switch](docs/window.png)
-
-#### New in the 0.5 beta: mist coolant and laser air assist
-
-A test version with two more devices is on the [releases page](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases). The stable version is still 0.4.0.
-
-- **Mist coolant:** on at M7, off right at M9, so it can go off and on between operations. A wait of a few seconds after switching on lets the mist reach the cutter before the cut.
-- **Air assist:** on while the laser runs (ncSender Pro in laser mode), or on M8 if your laser program sends that for air.
-- Each has its own tab, Shelly, safety options and ncSender switch, like the extractor and the pump.
-
-It has only been tested against a simulated ncSender so far, not on a real machine: try it on an air cut first. The beta's own instructions are in the [beta branch](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/tree/beta#readme).
-
-![The plugin window in the 0.5 beta, with tabs for mist coolant and air assist](docs/window-mist-air.png)
+![The plugin window: a tab for each device, here the dust extractor and the mist coolant, each with its own settings, safety options and main-screen switch](docs/window.png)
 
 #### Install
 
@@ -52,13 +42,22 @@ On each tab turn on **Switch on the main screen**, give it a name, and **Save**.
 
 This needs ncSender 2.0.246 (Pro 2.0.347) or newer. On an older ncSender the window offers a spare controller output (*M64 Pn*) for the switch instead.
 
-In a macro or a program, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump` for the vacuum pump.
+In a macro or a program, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
+
+#### Mist coolant and air assist
+
+These two go off with their own stop code instead of waiting for the machine, so they can switch off and on between operations. On every tab you can choose under **Switch off** which way a device behaves.
+
+- **Right at the stop code** can be a moment early, because ncSender sends the code a little ahead of the cut. A few seconds of **Keep running afterwards** covers it.
+- **Wait after switching on** (mist coolant only) makes the job dwell for up to 10 seconds after M7, so the mist is there before the cut. Do not use it on a laser: a pause with the beam on burns the work.
+- **The laser** as a trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 for air and choose **Flood coolant**.
+- A Wi-Fi relay reacts in a fraction of a second and is not tied to the motion: fine per job or per operation, not for anything that must follow single moves.
 
 #### Safety
 
 All three are off until you turn them on.
 
-- **Switch off by itself if ncSender stops** (dust extractor): the Shelly gets a 90-second timer that ncSender keeps renewing. If ncSender or its computer stops, the extractor switches off by itself.
+- **Switch off by itself if ncSender stops** (every device but the vacuum pump): the Shelly gets a 90-second timer that ncSender keeps renewing. If ncSender or its computer stops, the device switches off by itself.
 - **Pause the job if it stops running:** a feed hold and a notice if a device doesn't start, or goes off while a job is cutting.
 - **When a job starts** (a device you switch yourself): a notice, or a paused job, if it is off.
 
@@ -93,7 +92,7 @@ Shelly's own figures for the Gen3 and Gen4 relays. Only the Shelly 1 Mini Gen3 h
 - Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
 - Authentication must be off on the Shelly (it is off out of the box).
 - The relay must suit your machine's current: see the warning at the top and the table above.
-- Tested on the author's machine with real Shelly relays, and by automated tests against a simulated ncSender. The job pause and the check at job start have so far only been tested against the simulated ncSender: try them on an air cut first. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- The dust extractor and its ncSender switch are tested on the author's machine with a real Shelly relay. Mist coolant, air assist, the job pause and the check at job start have so far only been tested against a simulated ncSender: try them on an air cut first. Reports from other machines are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 

@@ -16,10 +16,10 @@
   .sde-eyebrow { display: block; font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--sde-accent); }
   .sde-title { display: block; font-size: 1.15rem; font-weight: 700; }
   /* One tab per device; its dot is lit while that device runs. */
-  .sde-tabs { flex: none; display: flex; gap: 8px; padding: 12px 20px 0; }
-  #sde-root .sde-tab { flex: 1; display: flex; align-items: center; gap: 10px; text-align: left; font: inherit; line-height: 1.25; padding: 10px 14px; border-radius: 12px; cursor: pointer; background: transparent; color: var(--sde-text2); border: 1.5px solid var(--sde-border); box-shadow: none; min-width: 0; }
+  .sde-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px 0; }
+  #sde-root .sde-tab { flex: 1 1 calc(25% - 8px); display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; line-height: 1.25; padding: 9px 10px; border-radius: 12px; cursor: pointer; background: transparent; color: var(--sde-text2); border: 1.5px solid var(--sde-border); box-shadow: none; min-width: 0; }
   #sde-root .sde-tab[aria-selected="true"] { background: var(--sde-muted); color: var(--sde-text); border-color: var(--sde-accent); }
-  .sde-tab b { display: block; font-size: .98rem; } .sde-tab small { display: block; font-size: .8rem; color: var(--sde-text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sde-tab span { min-width: 0; } .sde-tab b { display: block; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .sde-tab small { display: block; font-size: .8rem; color: var(--sde-text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sde-tab .sde-dot { width: 11px; height: 11px; }
   .sde-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px 20px; }
   .sde-view { display: flex; flex-direction: column; gap: 14px; }
@@ -70,7 +70,7 @@
   .sde-sub { display: flex; flex-direction: column; gap: 12px; }
   .sde-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 12px; padding: 12px 20px; border-top: 1px solid var(--sde-border); }
 
-  @media (max-width: 560px) { .sde-two { grid-template-columns: 1fr; } }
+  @media (max-width: 560px) { .sde-two { grid-template-columns: 1fr; } #sde-root .sde-tab { flex-basis: calc(50% - 8px); } }
 </style>
 
 <div class="sde" id="sde-root">
@@ -124,7 +124,17 @@
               <option value="spindle">The spindle (M3 / M4, off at M5)</option>
               <option value="flood">Flood coolant (M8, off at M9)</option>
               <option value="mist">Mist coolant (M7, off at M9)</option>
+              <option value="laser">The laser (M3 / M4, off at M5)</option>
               <option value="job">Every job (start to end)</option>
+            </select>
+          </label>
+          <label class="sde-field" id="sde-wait-row">Wait after switching on
+            <span class="sde-unit"><input class="sde-input" id="sde-wait" type="number" min="0" max="10" step="1" inputmode="numeric"> seconds</span>
+          </label>
+          <label class="sde-field">Switch off
+            <select class="sde-input" id="sde-offmode">
+              <option value="rest">When the machine has stopped</option>
+              <option value="now">Right at the stop code</option>
             </select>
           </label>
           <label class="sde-field">Keep running afterwards
@@ -189,7 +199,9 @@
   // What each device is called on a main-screen switch, and its own words.
   var WORDS = {
     dust: { switchName: 'Dust Extractor', it: 'the extractor' },
-    pump: { switchName: 'Vacuum Pump', it: 'the pump' }
+    pump: { switchName: 'Vacuum Pump', it: 'the pump' },
+    mist: { switchName: 'Mist Coolant', it: 'the mist' },
+    air: { switchName: 'Air Assist', it: 'the air assist' }
   };
   var st = null;          // the plugin's last answer: { order, devices: { dust, pump } }
   var cur = 'dust';       // the device whose tab is open
@@ -256,6 +268,8 @@
     $('sde-channel').value = f.channel;
     $('sde-delay').value = f.offDelaySec;
     $('sde-trigger').value = f.trigger;
+    $('sde-offmode').value = f.offMode;
+    $('sde-wait').value = f.startWaitSec;
     $('sde-needed').value = f.needed;
     fillSwitch();
     renderPins();
@@ -265,6 +279,9 @@
     var f = forms[cur], was = saved[cur];
     f.host = $('sde-host').value.trim();
     f.trigger = $('sde-trigger').value;
+    f.offMode = $('sde-offmode').value === 'now' ? 'now' : 'rest';
+    var wait = parseInt($('sde-wait').value, 10);
+    f.startWaitSec = isFinite(wait) ? Math.min(10, Math.max(0, wait)) : was.startWaitSec;
     f.needed = $('sde-needed').value;
     var delay = parseInt($('sde-delay').value, 10);
     f.offDelaySec = isFinite(delay) ? Math.min(600, Math.max(0, delay)) : was.offDelaySec;
@@ -481,14 +498,25 @@
     text($('sde-host-label'), 'Shelly address for ' + w.it);
     $('sde-enabled').setAttribute('aria-checked', f.enabled ? 'true' : 'false');
     $('sde-notify').setAttribute('aria-checked', f.notify ? 'true' : 'false');
-    $('sde-trigger').disabled = $('sde-delay').disabled = !f.enabled;
+    $('sde-trigger').disabled = $('sde-delay').disabled = $('sde-offmode').disabled = !f.enabled;
+    // A wait is for coolant that has to reach the cutter; nothing else gets one.
+    var coolant = f.trigger === 'mist' || f.trigger === 'flood';
+    $('sde-wait').disabled = !f.enabled || !coolant;
+    // Only the mist coolant can wait. The cell stays in place (unseen) so the rows still read across.
+    $('sde-wait-row').style.visibility = d.canWait ? '' : 'hidden';
     var auto;
     if (cur === 'pump') {
       auto = f.enabled ? 'Careful with a vacuum table: whenever this switches the pump off (a spindle stop, an alarm, a stopped job), the work is let go.'
         : 'Off: only you switch the pump, with its switch or here. That is the safe choice for a vacuum table, where a pump that stops lets go of the work.';
+    } else if (!f.enabled) {
+      auto = 'Off: only you switch it, with its switch or here.';
     } else {
-      auto = f.enabled ? 'It switches off once the machine has stopped moving, plus the seconds above to clear the hose.'
-        : 'Off: only you switch it, with its switch or here.';
+      auto = f.trigger === 'job' ? 'It runs from the start of every job to its end, plus the seconds above.'
+        : f.offMode === 'now' ? 'It switches off when the stop code is sent, plus the seconds above. That code is sent a little ahead of the cut: add a few seconds if it goes off early.'
+        : 'It switches off once the machine has stopped moving, plus the seconds above' + (cur === 'dust' ? ' to clear the hose.' : '.');
+      if (f.trigger === 'laser') auto += ' The laser trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 for air, and choose Flood coolant here.';
+      if (d.canWait && coolant && f.startWaitSec > 0) auto += ' The job waits ' + f.startWaitSec + ' s after the start code (a G4 dwell), so ' + w.it + ' is there before the cut. Do not use the wait on a laser: a pause with the beam on burns the work.';
+      else if (d.canWait && !coolant && f.startWaitSec > 0) auto += ' The wait after switching on is only used with a coolant trigger.';
     }
     cls($('sde-auto-out'), 'sde-hint' + (cur === 'pump' && f.enabled ? ' bad' : ''));
     text($('sde-auto-out'), auto);
@@ -557,8 +585,15 @@
     render();
   });
 
-  ['sde-host', 'sde-channel', 'sde-delay', 'sde-trigger', 'sde-pin', 'sde-needed'].forEach(function (id) {
-    var onEdit = function () { if (forms) { read(); saveError = null; if (id === 'sde-pin') { renderPins(); renderOutput(); } renderSave(); } };
+  ['sde-host', 'sde-channel', 'sde-delay', 'sde-trigger', 'sde-pin', 'sde-needed', 'sde-offmode', 'sde-wait'].forEach(function (id) {
+    var onEdit = function () {
+      if (!forms) return;
+      read(); saveError = null;
+      if (id === 'sde-pin') { renderPins(); renderOutput(); }
+      // These change which fields apply, and the words under them.
+      if (id === 'sde-trigger' || id === 'sde-offmode' || id === 'sde-wait') render();
+      renderSave();
+    };
     $(id).addEventListener('input', onEdit);
     $(id).addEventListener('change', onEdit);
   });

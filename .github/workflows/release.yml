@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       announce:
-        description: Post this version to Discord again
+        description: Post this version to Discord
         type: boolean
         default: false
 
@@ -91,12 +91,11 @@ jobs:
               --notes-file latest_release.md --repo "$GITHUB_REPOSITORY" dist/*
           fi
 
-      # Posts a new stable version once (not when an existing release is
-      # refreshed). A beta is only posted when asked for: Actions > Run
-      # workflow > "Post this version to Discord again".
-      # The text is discord.md, the picture docs/discord.png.
+      # Nothing is posted by a push. A version is announced only when asked:
+      # Actions > Run workflow > "Post this version to Discord", after the text
+      # in discord.md has been read and approved. The picture is docs/discord.png.
       - name: Announce on Discord
-        if: success() && env.DISCORD_WEBHOOK_URL != '' && (steps.release.outputs.NEW == 'true' || inputs.announce)
+        if: success() && env.DISCORD_WEBHOOK_URL != '' && inputs.announce
         env:
           NAME: ${{ steps.info.outputs.NAME }}
           TAG: ${{ steps.info.outputs.TAG }}

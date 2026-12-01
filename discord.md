@@ -1,12 +1,11 @@
-Switches a **dust extractor** and a **vacuum pump** through Shelly relays on your network. No cloud, no Home Assistant.
+Switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays on your network. No cloud, no Home Assistant.
 
-**New in 0.4**
-• **Real ncSender switches.** Each device is an output of its own on the main screen and the pendant, and shows the Shelly's real state. No M64 pin is borrowed any more (ncSender 2.0.246 / Pro 2.0.347 or newer)
-• **Set up in the plugin window.** Turn the switch on, name it, and ask for a 1-second hold if you like
-• **Safety timer.** The extractor switches off by itself if ncSender or its computer stops
-• **Job pause.** A feed hold if a device doesn't start, or goes off while cutting
-• **Check at job start.** A notice, or a paused job, if the vacuum pump is off
+**New in 0.5**
+• **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter before the cut
+• **Air assist:** on while the laser runs (ncSender Pro in laser mode), or on M8 from your laser program
+• **Each has its own tab,** Shelly, safety options and ncSender switch, like the extractor and the pump
+• **New icon.** The name stays Shelly Dust & Vacuum after all
 
-The safety options are off until you turn them on.
+Mist coolant and air assist are new and have only been tested against a simulated ncSender so far: try them on an air cut first. Switching through Francis's ncWirelessIO is still planned, not in this version.
 
-⚠️ **Check the amps first.** A Shelly 1 Gen3 switches up to 16 A and a Shelly 1 Mini Gen3 up to 8 A, whatever your mains voltage. On 120 V (USA, Canada) the same machine draws about twice the amps it does on 230 V, and a motor draws several times its rated amps for a moment when it starts. If your extractor or pump is close to the relay's limit, let the Shelly switch a contactor instead.
+⚠️ **Check the amps first.** 16 A for a Shelly 1 or 1PM, 8 A for a Mini, whatever your mains voltage, and less on low-voltage DC. The README lists the Gen3 and Gen4 relays; do your own research for your exact device.

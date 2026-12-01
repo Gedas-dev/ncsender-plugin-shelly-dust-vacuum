@@ -14,7 +14,7 @@ on:
         description: Picture to attach (a path in the repo), or empty for none
         required: false
         type: string
-        default: docs/autoswitch-banner.png
+        default: ''
 
 jobs:
   post:
