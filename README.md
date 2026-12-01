@@ -87,6 +87,8 @@ Shelly's own figures for the Gen3 and Gen4 relays. Only the Shelly 1 Mini Gen3 h
 
 **Do your own research before you buy or wire anything.** This table is a starting point, not a guarantee. Other models (Plus, Pro) and versions sold in other countries have their own limits. Check the label and Shelly's data sheet for your exact device against the rating plate of your machine.
 
+**Low-voltage devices, up to 24 V.** This plugin switches Shelly relays. For a 5, 12 or 24 V valve or relay coil, Francis's [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board switches it straight from ncSender, without this plugin. Each of its outputs gives about 0.8 A.
+
 #### Good to know
 
 - Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
