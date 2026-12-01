@@ -8,6 +8,6 @@ Switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's
 
 Mist coolant and air assist are new and have only been tested against a simulated ncSender so far: try them on an air cut first.
 
-This plugin switches Shelly relays. For low-voltage devices up to 24 V, Francis's ncWirelessIO board switches them straight from ncSender.
+Use Shelly relays with this plugin, and the ncWirelessIO board for low-voltage devices up to 24 V.
 
 ⚠️ **Check the amps first.** 16 A for a Shelly 1 or 1PM, 8 A for a Mini, whatever your mains voltage, and less on low-voltage DC. The README lists the Gen3 and Gen4 relays; do your own research for your exact device.
