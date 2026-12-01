@@ -1,3 +1,5 @@
-News title goes on this first line
+Shelly relays and Wireless I/O
 
-Write the news here, then start "Post news to Discord" by hand (Actions > Post news to Discord > Run workflow) once the text is approved.
+You can now use **Shelly relays** with this plugin for a dust extractor, a vacuum pump, mist coolant and air assist.
+
+For low-voltage devices up to 24 V, use the **ncWirelessIO** board. ncSender switches it directly.
