@@ -18,13 +18,15 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
 > [!WARNING]
-> **Check the amps before you wire anything.** A Shelly 1 or 1PM switches up to **16 A**, a Mini **8 A**, a 2PM **10 A per channel**, whatever your mains voltage ([all models](#shelly-relays-and-their-limits)). Read the amps on your machine's rating plate, or divide its watts by your mains voltage:
+> **Check the amps before you wire anything.** A Shelly 1 or 1PM switches up to **16 A**, a Mini **8 A**, a 2PM **10 A per channel**, the Ogemray Smart Relay 25A **25 A**, whatever your mains voltage ([all models](#shelly-relays-and-their-limits)). Read the amps on your machine's rating plate, or divide its watts by your mains voltage:
 >
 > | Machine | 230 V (Europe, most of the world) | 120 V (USA, Canada) |
 > |---|---|---|
 > | 750 W | 3.3 A | 6.3 A |
 > | 1500 W | 6.5 A | 12.5 A |
 > | 2200 W | 9.6 A | 18.3 A |
+>
+> **In the USA and Canada this matters most.** On 120 V the same machine draws about twice the amps it does on 230 V. A 1500 W extractor draws 12.5 A, too much for an 8 A Mini. A 2200 W one draws 18.3 A, too much for a 16 A Shelly 1: use the 25 A relay or a contactor.
 >
 > A motor draws several times that for a moment when it starts, so leave a wide margin. If the machine is near the relay's limit, runs on 3-phase, or is a 240 V machine in North America, let the Shelly switch a **contactor** and the contactor switch the machine. An overloaded relay can weld shut, and then the machine can't be switched off. If you are not sure, ask an electrician.
 
@@ -61,6 +63,9 @@ The SW terminal stays empty. Gen4 is wired the same as Gen3. The picture uses Eu
 | 2PM Gen3 | 10 A per channel, 16 A in total | 10 A |
 | Plug S Gen3 | 12 A (2500 W) | mains only |
 | Plug M Gen3 | 13 A (3000 W) | mains only |
+| [Ogemray Smart Relay 25A](https://us.shelly.com/products/ogemray-25a-smart-relay) | 25 A (6000 W at 240 V) | mains only |
+
+The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly": Shelly's chip and software inside, so the plugin talks to it like any other Shelly. It has not been run with the plugin yet. Its terminals are not those of the Shelly 1 in the picture above, and Shelly asks for an RC snubber on motors: follow its own manual.
 
 These are Shelly's own figures. **Do your own research before you buy or wire anything:** check the label and data sheet of your exact device against your machine's rating plate.
 
