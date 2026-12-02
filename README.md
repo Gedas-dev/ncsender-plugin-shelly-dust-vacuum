@@ -29,7 +29,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window: a tab for each device, a moving picture of the selected device and its state on the left, its settings, safety options and main-screen switch on the right, Close and Save at the bottom](docs/window.png)
+![The plugin window, which fills the screen: a tab for each device, a moving picture of the selected device and its state on the left, its settings, safety options and main-screen switch on the right, Close and Save at the bottom](docs/window.png)
 
 ![The four pictures: the dust extractor pulling chips up the hose, the vacuum table holding the sheet down, the mist nozzle spraying the cutter, and the laser with its air assist](docs/motion.gif)
 

@@ -1448,22 +1448,28 @@ test('the pictures always move, and only the state card says whether a device ru
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'no address, switching and unreachable are all ruled out first');
 });
 
-test('Close is in the bottom bar, and stays there on every view', () => {
+test('Close is in the bottom bar next to Save, and stays there on every view', () => {
   const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
   assert.ok(!/<button/.test(head), 'no button at the top');
   assert.ok(/<div class="sde-foot" id="sde-foot">/.test(foot), 'the bottom bar is not hidden to begin with');
   assert.ok(foot.indexOf('id="sde-close"') > 0 && foot.indexOf('id="sde-close"') < foot.indexOf('id="sde-save"'), 'Close, then Save');
+  assert.ok(/\.sde-foot \{[^}]*justify-content: flex-end;/.test(WINDOW_STYLE) && !/#sde-close \{[^}]*margin-(right|left): auto/.test(WINDOW_STYLE), 'both at the right, nothing pushes Close away from Save');
   assert.strictEqual((WINDOW.match(/id="sde-close"/g) || []).length, 1);
   assert.ok(!/\$\('sde-foot'\)\.hidden/.test(WINDOW_SCRIPT), 'no view hides the bar, so the window can always be closed');
   assert.ok(/\$\('sde-close'\)\.addEventListener\('click', function \(\) \{ window\.postMessage\(\{ type: 'close-plugin-dialog' \}, '\*'\); \}\);/.test(WINDOW_SCRIPT), 'it closes the way ncSender expects');
 });
 
-test('the window is sized from the screen, with a layout for every width and height', () => {
+test('the window fills the whole screen, with a layout for every width and height', () => {
+  const host = (WINDOW_STYLE.match(/\.plugin-dialog-container \{[^}]*\}/) || [''])[0];
+  ['width: 100vw !important', 'height: 100vh !important', 'height: 100dvh !important', 'max-height: none !important', 'min-width: 0 !important'].forEach((d) => assert.ok(host.indexOf(d) > 0, "ncSender's dialog gets " + d));
   const frame = WINDOW_STYLE.slice(WINDOW_STYLE.indexOf('  .sde {'), WINDOW_STYLE.indexOf('.sde *,'));
-  assert.ok(/max-width: 96vw;/.test(frame) && /max-height: 85vh;/.test(frame), 'never wider or taller than the screen');
-  ['(max-width: 1179px)', '(max-width: 819px)', '(max-width: 660px)', '(max-width: 599px)', '(max-width: 380px)', '(max-height: 800px)', '(max-height: 520px)']
-    .forEach((q) => assert.ok(WINDOW_STYLE.indexOf('@media ' + q) > 0 || WINDOW_STYLE.indexOf(', ' + q) > 0, 'a layout for ' + q));
+  assert.ok(/width: 100%; flex: 1 1 auto; min-height: 0;/.test(frame), 'the plugin fills that dialog');
+  assert.ok(!/max-width|max-height|\d{3,}px/.test(frame), 'no fixed size and no cap is left on the frame');
+  assert.ok(/\.plugin-dialog-content \{[^}]*overflow: hidden !important/.test(WINDOW_STYLE), 'one scrollbar, not two');
+  assert.ok(/\.sde-cards \{ columns: 4 400px;/.test(WINDOW_STYLE), 'as many columns of settings as fit');
+  ['(max-width: 819px), (orientation: portrait)', '(max-width: 660px)', '(max-width: 599px)', '(max-width: 380px)', '(max-height: 800px)', '(max-height: 520px)']
+    .forEach((q) => assert.ok(WINDOW_STYLE.indexOf('@media ' + q) > 0, 'a layout for ' + q));
   assert.ok(/@container \(max-width: 560px\) \{ \.sde-two \{ grid-template-columns: 1fr; \}/.test(WINDOW_STYLE), 'paired fields stack in a narrow card');
   assert.ok(!/user-scalable\s*=\s*no|maximum-scale/.test(WINDOW), 'zooming is never blocked');
 });
