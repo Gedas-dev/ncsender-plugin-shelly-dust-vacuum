@@ -16,8 +16,10 @@ if [ -n "$BETA" ]; then
   TITLE="🧪 $NAME $TAG (beta) is ready to test"
   DESC="$DESC"$'\n\n'"**This is a beta.** Testers are welcome; the stable version stays on the releases page."
 fi
+# The picture under the text: an animation if there is one (Discord plays a GIF there), else the still.
 IMAGE=""
-[ -f docs/discord.png ] && IMAGE="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/discord.png"
+if [ -f docs/discord.gif ]; then IMAGE="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/discord.gif"
+elif [ -f docs/discord.png ]; then IMAGE="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/docs/discord.png"; fi
 jq -n --arg title "$TITLE" --arg desc "$DESC" --arg url "$URL" --arg image "$IMAGE" '
   {embeds: [({title: $title, description: $desc, url: $url, color: 1941124,
      fields: [{name: "Download", value: "[View Release](\($url))"}]}
