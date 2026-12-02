@@ -1433,18 +1433,39 @@ test('every device has its own moving picture', () => {
   assert.deepStrictEqual(drawn.slice().sort(), order.slice().sort(), 'one picture per device, no more, no fewer');
 });
 
-test('a picture moves only while its relay is really on', () => {
-  assert.ok(/renderScene\(cur, s\.on && !s\.pending\)/.test(WINDOW_SCRIPT), 'the picture follows the state card');
-  // ...and the state card says on-and-settled only for a Shelly that answered with its relay on.
+test('the pictures always move, and only the state card says whether a device runs', () => {
+  // Asked for by the owner: the picture shows what a device does and never waits for the relay.
+  assert.ok(/renderScene\(cur\);/.test(WINDOW_SCRIPT), 'the picture is drawn for the open tab, whatever its relay does');
+  assert.ok(!/\.sde-scene\.on\b|\.sde-scene:not\(/.test(WINDOW_STYLE), 'no off-look and no on-only motion is left behind');
+  const moving = WINDOW_STYLE.split('\n').filter((l) => /animation\s*:/.test(l) && /^\s*\.sde-scene /.test(l));
+  assert.ok(moving.length >= 10, 'the pictures have their animations');
+  // So the state has to be right where it is shown: on-and-settled only for a Shelly that answered with its relay on.
   const stateOf = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('function stateOf(key) {'), WINDOW_SCRIPT.indexOf('/* ---------- the device in motion'));
   const settledOn = stateOf.split('\n').filter((l) => /on: true/.test(l) && /pending: false/.test(l));
   assert.strictEqual(settledOn.length, 1);
-  assert.ok(/^\s*if \(r\.output === true\) return/.test(settledOn[0]), 'only a reported "on" counts as running');
+  assert.ok(/^\s*if \(r\.output === true\) return \{ dot: ' on', head: 'Running'/.test(settledOn[0]), 'only a reported "on" reads Running');
   const order = ['!d.settings.host', 'r.switching === true', 'r.switching === false', 'r.reachable === false', 'r.output === true'].map((t) => stateOf.indexOf(t));
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'no address, switching and unreachable are all ruled out first');
-  const moving = WINDOW_STYLE.split('\n').filter((l) => /animation\s*:/.test(l) && /sde-scene|\.a-|\.v-/.test(l) && !/prefers-reduced-motion/.test(l));
-  assert.ok(moving.length >= 8, 'the pictures have their animations');
-  moving.forEach((l) => assert.ok(/^\s*\.sde-scene\.on /.test(l), 'this moves with the device off: ' + l.trim()));
+});
+
+test('Close is in the bottom bar, and stays there on every view', () => {
+  const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
+  const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
+  assert.ok(!/<button/.test(head), 'no button at the top');
+  assert.ok(/<div class="sde-foot" id="sde-foot">/.test(foot), 'the bottom bar is not hidden to begin with');
+  assert.ok(foot.indexOf('id="sde-close"') > 0 && foot.indexOf('id="sde-close"') < foot.indexOf('id="sde-save"'), 'Close, then Save');
+  assert.strictEqual((WINDOW.match(/id="sde-close"/g) || []).length, 1);
+  assert.ok(!/\$\('sde-foot'\)\.hidden/.test(WINDOW_SCRIPT), 'no view hides the bar, so the window can always be closed');
+  assert.ok(/\$\('sde-close'\)\.addEventListener\('click', function \(\) \{ window\.postMessage\(\{ type: 'close-plugin-dialog' \}, '\*'\); \}\);/.test(WINDOW_SCRIPT), 'it closes the way ncSender expects');
+});
+
+test('the window is sized from the screen, with a layout for every width and height', () => {
+  const frame = WINDOW_STYLE.slice(WINDOW_STYLE.indexOf('  .sde {'), WINDOW_STYLE.indexOf('.sde *,'));
+  assert.ok(/max-width: 96vw;/.test(frame) && /max-height: 85vh;/.test(frame), 'never wider or taller than the screen');
+  ['(max-width: 1179px)', '(max-width: 819px)', '(max-width: 660px)', '(max-width: 599px)', '(max-width: 380px)', '(max-height: 800px)', '(max-height: 520px)']
+    .forEach((q) => assert.ok(WINDOW_STYLE.indexOf('@media ' + q) > 0 || WINDOW_STYLE.indexOf(', ' + q) > 0, 'a layout for ' + q));
+  assert.ok(/@container \(max-width: 560px\) \{ \.sde-two \{ grid-template-columns: 1fr; \}/.test(WINDOW_STYLE), 'paired fields stack in a narrow card');
+  assert.ok(!/user-scalable\s*=\s*no|maximum-scale/.test(WINDOW), 'zooming is never blocked');
 });
 
 test('less motion is respected, and the pictures need nothing from the internet', () => {
