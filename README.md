@@ -52,6 +52,10 @@ All are off until you turn them on.
 
 The SW terminal stays empty. Gen4 is wired the same as Gen3. The picture uses European colours; in the USA and Canada the same wires are black (hot), white (neutral) and green or bare (ground). Go by the labels printed on your own device.
 
+The Ogemray Smart Relay 25A has its own terminals. Here it is on a 120 V circuit, in USA and Canada colours:
+
+![Wiring an Ogemray Smart Relay 25A on a 120 V circuit in USA and Canada cable colours, with the terminals where they are on the device: white neutral to N, black hot to L, L1 as the switched hot to the load, the load's neutral joined to the supply neutral, green or bare ground straight to the load. COM and S1 are not used.](docs/wiring-ogemray.png)
+
 #### Shelly relays and their limits
 
 | Shelly | Switches up to, on mains | On DC, up to 30 V |
@@ -65,7 +69,7 @@ The SW terminal stays empty. Gen4 is wired the same as Gen3. The picture uses Eu
 | Plug M Gen3 | 13 A (3000 W) | mains only |
 | [Ogemray Smart Relay 25A](https://us.shelly.com/products/ogemray-25a-smart-relay) | 25 A (6000 W at 240 V) | mains only |
 
-The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly": Shelly's chip and software inside, so the plugin talks to it like any other Shelly. It has not been run with the plugin yet. Its terminals are not those of the Shelly 1 in the picture above, and Shelly asks for an RC snubber on motors: follow its own manual.
+The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly": Shelly's chip and software inside, so the plugin talks to it like any other Shelly. It has not been run with the plugin yet. It has its own [wiring picture](#wiring) above, and Shelly asks for an RC snubber on motors: follow its own manual.
 
 These are Shelly's own figures. **Do your own research before you buy or wire anything:** check the label and data sheet of your exact device against your machine's rating plate.
 
