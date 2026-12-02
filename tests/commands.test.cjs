@@ -1460,9 +1460,11 @@ test('Close is in the bottom bar next to Save, and stays there on every view', (
   assert.ok(/\$\('sde-close'\)\.addEventListener\('click', function \(\) \{ window\.postMessage\(\{ type: 'close-plugin-dialog' \}, '\*'\); \}\);/.test(WINDOW_SCRIPT), 'it closes the way ncSender expects');
 });
 
-test('the window fills the whole screen, with a layout for every width and height', () => {
+test('the window floats with a small even margin and takes the rest of the screen, with a layout for every width and height', () => {
   const host = (WINDOW_STYLE.match(/\.plugin-dialog-container \{[^}]*\}/) || [''])[0];
-  ['width: 100vw !important', 'height: 100vh !important', 'height: 100dvh !important', 'max-height: none !important', 'min-width: 0 !important'].forEach((d) => assert.ok(host.indexOf(d) > 0, "ncSender's dialog gets " + d));
+  ['--sde-gap: clamp(8px, 3vmin, 40px)', 'width: calc(100vw - 2 * var(--sde-gap)) !important', 'height: calc(100vh - 2 * var(--sde-gap)) !important', 'height: calc(100dvh - 2 * var(--sde-gap)) !important', 'max-height: none !important', 'min-width: 0 !important']
+    .forEach((d) => assert.ok(host.indexOf(d) > 0, "ncSender's dialog gets " + d));
+  assert.ok(!/border-radius|box-shadow/.test(host), "ncSender's rounded corners and shadow are left alone, so it reads as a floating window");
   const frame = WINDOW_STYLE.slice(WINDOW_STYLE.indexOf('  .sde {'), WINDOW_STYLE.indexOf('.sde *,'));
   assert.ok(/width: 100%; flex: 1 1 auto; min-height: 0;/.test(frame), 'the plugin fills that dialog');
   assert.ok(!/max-width|max-height|\d{3,}px/.test(frame), 'no fixed size and no cap is left on the frame');
