@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.5.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.6.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
@@ -29,9 +29,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window, floating over ncSender with a small margin: a tab for each device, a moving picture of the selected device and its state on the left, its settings, safety options and main-screen switch on the right, Close and Save at the bottom](docs/window.png)
-
-![The four pictures: the dust extractor pulling chips up the hose, the vacuum table holding the sheet down, the mist nozzle spraying the cutter, and the laser with its air assist](docs/motion.gif)
+![The plugin window, floating over ncSender, going through its four tabs: the dust extractor pulling chips up the hose, the vacuum table pulling the sheet down, the mist nozzle spraying the cutter and the laser cutting with its air assist. The settings, safety options and main-screen switch of each device are beside its picture, with Close and Save at the bottom right.](docs/window.gif)
 
 #### Install
 
