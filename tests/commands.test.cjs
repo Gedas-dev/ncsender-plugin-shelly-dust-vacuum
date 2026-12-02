@@ -1413,6 +1413,53 @@ test('a whole laser job: the air assist follows the beam, the spindle devices st
   assert.deepStrictEqual(h.sent, []);
 });
 
+/* The window (config.html). It is only checked here as text; how it looks is checked in a browser. */
+const WINDOW = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8');
+const WINDOW_STYLE = WINDOW.slice(WINDOW.indexOf('<style>'), WINDOW.indexOf('</style>'));
+const WINDOW_SCRIPT = (WINDOW.match(/<script>([\s\S]*?)<\/script>/) || [])[1] || '';
+
+test('the window script is valid and never calls pluginContext.log()', () => {
+  assert.ok(WINDOW_SCRIPT.length > 1000, 'config.html has its script');
+  assert.doesNotThrow(() => new vm.Script(WINDOW_SCRIPT), 'the script parses');
+  assert.ok(!/pluginContext\s*\.\s*log\s*\(/.test(WINDOW), 'no pluginContext.log()');
+});
+
+test('every device has its own moving picture', () => {
+  const h = boot(CFG);
+  const order = h.ask().all.order;
+  assert.deepStrictEqual(order, ['dust', 'pump', 'mist', 'air']);
+  const block = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('var SCENES = {'), WINDOW_SCRIPT.indexOf('function renderScene'));
+  const drawn = (block.match(/^    (\w+): function \(\) \{/gm) || []).map((m) => m.trim().split(':')[0]);
+  assert.deepStrictEqual(drawn.slice().sort(), order.slice().sort(), 'one picture per device, no more, no fewer');
+});
+
+test('a picture moves only while its relay is really on', () => {
+  assert.ok(/renderScene\(cur, s\.on && !s\.pending\)/.test(WINDOW_SCRIPT), 'the picture follows the state card');
+  // ...and the state card says on-and-settled only for a Shelly that answered with its relay on.
+  const stateOf = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('function stateOf(key) {'), WINDOW_SCRIPT.indexOf('/* ---------- the device in motion'));
+  const settledOn = stateOf.split('\n').filter((l) => /on: true/.test(l) && /pending: false/.test(l));
+  assert.strictEqual(settledOn.length, 1);
+  assert.ok(/^\s*if \(r\.output === true\) return/.test(settledOn[0]), 'only a reported "on" counts as running');
+  const order = ['!d.settings.host', 'r.switching === true', 'r.switching === false', 'r.reachable === false', 'r.output === true'].map((t) => stateOf.indexOf(t));
+  assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'no address, switching and unreachable are all ruled out first');
+  const moving = WINDOW_STYLE.split('\n').filter((l) => /animation\s*:/.test(l) && /sde-scene|\.a-|\.v-/.test(l) && !/prefers-reduced-motion/.test(l));
+  assert.ok(moving.length >= 8, 'the pictures have their animations');
+  moving.forEach((l) => assert.ok(/^\s*\.sde-scene\.on /.test(l), 'this moves with the device off: ' + l.trim()));
+});
+
+test('less motion is respected, and the pictures need nothing from the internet', () => {
+  assert.ok(/@media \(prefers-reduced-motion: reduce\) \{ \.sde-scene \* \{ animation: none !important;/.test(WINDOW_STYLE), 'still pictures for someone who asked for less motion');
+  const block = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('var SCENES = {'), WINDOW_SCRIPT.indexOf('function renderScene'));
+  assert.ok(!/https?:\/\/(?!www\.w3\.org\/2000\/svg)/.test(block), 'drawn in the window itself: no picture is loaded from a server');
+  assert.ok(!/<(img|image|script|iframe|link)\b/i.test(block), 'no outside files');
+});
+
+test('the picture is decoration only: it has no control and is hidden from screen readers', () => {
+  assert.ok(/<div class="sde-scene" id="sde-scene" aria-hidden="true">/.test(WINDOW), 'aria-hidden');
+  const block = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('var SCENES = {'), WINDOW_SCRIPT.indexOf('function renderScene'));
+  assert.ok(!/<(button|a|input|select)\b|onclick|addEventListener/i.test(block), 'nothing in a picture can be clicked, so it can never switch a device');
+});
+
 let failed = 0;
 tests.forEach((t) => {
   try { t.fn(); console.log('ok   ' + t.name); }

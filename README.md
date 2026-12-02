@@ -10,6 +10,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
 - **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter before the cut.
 - **Air assist:** on while the laser runs, or on M8 from your laser program.
+- **A moving picture** of each device shows at a glance whether it is really running.
 - **A real ncSender switch** for each, on the main screen and the pendant. It shows the Shelly's real state and borrows no controller output.
 - **Safety options:** a device switches itself off if ncSender stops, and a job is paused if a device isn't running.
 
@@ -28,7 +29,9 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
-![The plugin window: a tab for each device, here the dust extractor and the mist coolant, each with its own settings, safety options and main-screen switch](docs/window.png)
+![The plugin window: a tab for each device, a moving picture of the selected device on the left, and its settings, safety options and main-screen switch on the right](docs/window.png)
+
+![The four pictures: the dust extractor pulling chips up the hose, the vacuum table holding the sheet down, the mist nozzle spraying the cutter, and the laser with its air assist](docs/motion.gif)
 
 #### Install
 

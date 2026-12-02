@@ -1,7 +1,7 @@
 {
   "id": "com.community.shellydustextractor",
   "name": "Shelly Dust & Vacuum",
-  "version": "0.5.0",
+  "version": "0.6.0-beta.1",
   "minAppVersion": "2.0.225",
   "author": "Gedas-dev",
   "description": "Switches a dust extractor, a vacuum pump, mist coolant and a laser's air assist, each through its own Shelly relay (Gen2 or newer) over the local network. The dust extractor follows the spindle, the mist follows M7, the air assist follows the laser, and the vacuum pump is switched by hand unless you choose otherwise. Each can have an On / Off switch on the main screen, and a window shows every relay's live state.",
