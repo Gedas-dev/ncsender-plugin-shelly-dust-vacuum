@@ -13,6 +13,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter first.
 - **Air assist:** on while the laser runs, or on M8 from your laser program.
 - **A switch on ncSender's main screen** for each. It shows the Shelly's real state.
+- **Low-voltage devices** (up to 24 V), such as an air valve or a small pump, can run through the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly.
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
@@ -63,7 +64,7 @@ The SW terminal stays empty. Gen4 is wired the same as Gen3. The picture uses Eu
 
 These are Shelly's own figures. **Do your own research before you buy or wire anything:** check the label and data sheet of your exact device against your machine's rating plate.
 
-For a 5, 12 or 24 V valve or relay coil, use the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead. ncSender switches it directly, without this plugin.
+**Low-voltage devices, up to 24 V.** A 5, 12 or 24 V valve, pump or relay coil can run through the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly. It has four outputs of about 0.8 A each, and ncSender switches it directly, without this plugin.
 
 #### Good to know
 
