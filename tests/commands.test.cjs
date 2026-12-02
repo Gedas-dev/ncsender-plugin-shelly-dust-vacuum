@@ -75,6 +75,8 @@ function boot(saved, opts) {
   // Answer every waiting request the way a healthy Shelly would. Each Shelly (host) remembers its own relay.
   h.outputs = {};
   h.timers = {};           // the flip-back timer each Shelly is running, if any
+  h.power = {};            // what a metering Shelly adds to its status: { current, apower, errors }
+  h.info = {};             // what a Shelly says it is, when not the usual Shelly 1 Gen3
   const hostOf = (url) => url.replace(/^http:\/\//, '').replace(/\/.*$/, '');
   const waitingFor = (host) => h.requests.filter((r) => !r.answered && (!host || hostOf(r.url) === host));
   h.answer = (output, host) => {
@@ -91,9 +93,9 @@ function boot(saved, opts) {
       else if (r.url.indexOf('Switch.GetStatus') >= 0) {
         const on = output === undefined ? !!h.outputs[at] : output;
         if (!on) h.timers[at] = null;
-        r.done({ ok: true, status: 200, body: JSON.stringify(Object.assign({ id: 0, output: on }, h.timers[at] || {})), error: null });
+        r.done({ ok: true, status: 200, body: JSON.stringify(Object.assign({ id: 0, output: on }, h.timers[at] || {}, h.power[at] || {})), error: null });
       }
-      else if (r.url.indexOf('GetDeviceInfo') >= 0) r.done({ ok: true, status: 200, body: '{"name":null,"id":"shelly1g3-aabbcc","model":"S3SW-001X16EU","gen":3,"app":"S1G3","auth_en":false}', error: null });
+      else if (r.url.indexOf('GetDeviceInfo') >= 0) r.done({ ok: true, status: 200, body: JSON.stringify(h.info[at] || { name: null, id: 'shelly1g3-aabbcc', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3', auth_en: false }), error: null });
     });
     return waiting.length;
   };
@@ -117,6 +119,9 @@ const BOTH = { version: 2, devices: {
   dust: Object.assign({}, CFG, { panelPin: 0, offDelaySec: 0 }),
   pump: Object.assign({}, CFG, { host: PUMP, enabled: false, panelPin: 1 })
 } };
+// Settings as they come back since 0.7: the address the amps notice was confirmed for rides along.
+// Saved without it (every earlier version), an address already in use counts as confirmed.
+const ACK = (s) => Object.assign({}, s, { ackHost: s.host });
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
@@ -380,7 +385,7 @@ test('the window: status, switch by hand, a switch made elsewhere', () => {
   let st = h.ask();
   assert.strictEqual(st.version, 2);
   assert.deepStrictEqual(st.all.order, ['dust', 'pump', 'mist', 'air']);
-  assert.deepStrictEqual(st.settings, CFG);
+  assert.deepStrictEqual(st.settings, ACK(CFG));
   assert.strictEqual(st.relay.output, null);
   h.answer(true);                          // someone switched it on at the wall
   assert.strictEqual(h.ask().relay.output, true);
@@ -405,8 +410,8 @@ test('the window: save, and a bad address is refused', () => {
   st = h.ask({ action: 'save', settings: { host: 'http://10.0.0.7/', channel: '1', enabled: true, trigger: 'nonsense', offDelaySec: '9999', notify: false } });
   assert.strictEqual(st.saveError, null);
   assert.strictEqual(h.stored.version, 2);
-  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
-  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
+  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '10.0.0.7' });
+  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '' });
   h.send('M4');
   assert.deepStrictEqual(h.sets(), ['id=1&on=true']);
   assert.ok(/^http:\/\/10\.0\.0\.7\/rpc\//.test(h.requests[h.requests.length - 1].url));
@@ -420,7 +425,7 @@ test('the window: test an address before saving it', () => {
   h.answer();
   st = h.ask();
   assert.strictEqual(st.test.state, 'ok');
-  assert.deepStrictEqual(st.test.device, { name: 'shelly1g3-aabbcc', model: 'S1G3', gen: 3, auth: false });
+  assert.deepStrictEqual(st.test.device, { name: 'shelly1g3-aabbcc', model: 'S1G3', gen: 3, auth: false, limit: { amps: 16, total: null } });
   st = h.ask({ action: 'test', host: '192.168.1.78' }); h.fail();
   st = h.ask();
   assert.strictEqual(st.test.state, 'error');
@@ -615,8 +620,8 @@ test('the switch: at most one line a second, even when flipped back and forth', 
 test('settings saved by 0.1 / 0.2 become the dust extractor; the pump starts empty and by hand only', () => {
   const h = boot(Object.assign({}, CFG, { panelPin: 2 }));
   const all = h.ask().all;
-  assert.deepStrictEqual(all.devices.dust.settings, Object.assign({}, CFG, { panelPin: 2 }));
-  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0 });
+  assert.deepStrictEqual(all.devices.dust.settings, ACK(Object.assign({}, CFG, { panelPin: 2 })));
+  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '' });
   assert.strictEqual(all.devices.pump.title, 'Vacuum pump');
 });
 
@@ -1413,6 +1418,262 @@ test('a whole laser job: the air assist follows the beam, the spindle devices st
   assert.deepStrictEqual(h.sent, []);
 });
 
+/* ---------- 0.7: what the relay can carry, and what runs through it ---------- */
+
+// A Shelly 1PM Mini Gen3: 8 A, and it measures its load.
+const PM_MINI = { name: null, id: 'shelly1pmminig3-aabbcc', model: 'S3SW-001P8EU', gen: 3, app: 'Mini1PMG3', auth_en: false };
+// Let time pass with every Shelly answering whatever it is asked.
+const live = (h, ms) => { for (let t = 0; t < ms; t += 500) { h.advance(500); h.answer(); } };
+const infoAsked = (h) => h.requests.filter((r) => r.url.indexOf('GetDeviceInfo') >= 0).map((r) => r.url);
+const titles = (h) => h.notices.map((n) => n.title);
+// The dust extractor on a metering 8 A relay, switched on by hand.
+function metered(saved, key, host) {
+  const h = boot(saved || CFG);
+  h.info[host || DUST] = PM_MINI;
+  h.ask({ action: 'on' }, key || 'dust'); h.answer();
+  live(h, 3000);
+  return h;
+}
+
+test('relay limits come from the model number, and a model not known here claims nothing', () => {
+  const h = boot(CFG);
+  const lim = (info) => JSON.parse(JSON.stringify(h.call('relayLimit', info)));
+  [['S3SW-001X16EU', 16], ['S3SW-001P16EU', 16], ['S3SW-001X8EU', 8], ['S3SW-001P8EU', 8],
+    ['S4SW-001X16EU', 16], ['S4SW-001P16EU', 16], ['S4SW-001X8EU', 8], ['S4SW-001P8EU', 8],
+    ['SNSW-001X16EU', 16], ['SNSW-001P16EU', 16], ['SNSW-001X8EU', 8], ['SNSW-001X15UL', 15], ['SNSW-001P15UL', 15],
+    ['s3sw-001x8eu', 8]
+  ].forEach(([model, amps]) => assert.deepStrictEqual(lim({ model }), { amps, total: null }, model));
+  // two channels: 10 A on each, 16 A together
+  ['S3SW-002P16EU', 'S4SW-002P16EU', 'SNSW-002P16EU', 'SNSW-102P16EU'].forEach((model) => assert.deepStrictEqual(lim({ model }), { amps: 10, total: 16 }, model));
+  // the 25 A relay with Shelly inside, by its model or by its own name
+  assert.deepStrictEqual(lim({ model: 'S3PB-000001' }), { amps: 25, total: null });
+  assert.deepStrictEqual(lim({ model: '', id: 'ogemray25arelaypbs-a1b2c3' }), { amps: 25, total: null });
+  assert.deepStrictEqual(lim({ model: 'whatever', app: 'Ogemray25A' }), { amps: 25, total: null });
+  // anything else: no number is made up
+  ['S3PL-00112EU', 'SPSW-201XE16EU', 'SNSW-002P15UL', 'S3SW-001X99EU', 'XS3SW-001X16EU', 'S3SW-001X16EUX', 'S3SW-003P16EU', '', 'SHSW-1']
+    .forEach((model) => assert.strictEqual(lim({ model }), null, model));
+  [null, undefined, 'S3SW-001X16EU', 7, {}].forEach((info) => assert.strictEqual(lim(info), null));
+});
+
+test('each Shelly is asked once what it is, and again only at a new address', () => {
+  const h = boot(CFG);
+  h.ask(); h.answer(true);
+  assert.deepStrictEqual(infoAsked(h), ['http://192.168.1.50/rpc/Shelly.GetDeviceInfo'], 'asked after the first status it answered');
+  assert.strictEqual(h.ask().limit, null, 'nothing is claimed before it has answered');
+  h.answer();
+  let st = h.ask();
+  assert.deepStrictEqual(st.limit, { amps: 16, total: null });
+  assert.deepStrictEqual(st.device, { model: 'S3SW-001X16EU', app: 'S1G3', name: '' });
+  live(h, 120000);
+  assert.strictEqual(infoAsked(h).length, 1, 'never asked again while the address stays');
+  // another address is another relay
+  h.info['10.0.0.9'] = PM_MINI;
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9' }) });
+  st = h.ask();
+  assert.strictEqual(st.limit, null);
+  assert.strictEqual(st.device, null);
+  live(h, 15000);
+  st = h.ask();
+  assert.deepStrictEqual(st.limit, { amps: 8, total: null });
+  assert.deepStrictEqual(infoAsked(h), ['http://192.168.1.50/rpc/Shelly.GetDeviceInfo', 'http://10.0.0.9/rpc/Shelly.GetDeviceInfo']);
+  // asking what it is never switches anything
+  assert.deepStrictEqual(h.sets(), []);
+});
+
+test('a Shelly that does not say what it is is asked again a minute later, not at every look', () => {
+  const h = boot(CFG);
+  const mute = (ms) => { for (let t = 0; t < ms; t += 500) {
+    h.advance(500);
+    h.requests.filter((r) => !r.answered && r.url.indexOf('GetDeviceInfo') >= 0).forEach((r) => { r.answered = true; r.done({ ok: false, status: 0, body: '', error: 'timeout' }); });
+    h.answer(true);
+  } };
+  h.ask(); mute(50000);
+  assert.strictEqual(infoAsked(h).length, 1);
+  mute(30000);
+  assert.strictEqual(infoAsked(h).length, 2);
+  assert.strictEqual(h.ask().limit, null);
+  assert.strictEqual(h.ask().relay.output, true, 'the relay itself is read as before');
+  assert.deepStrictEqual(h.notices, []);
+  // a device without an address is never asked anything
+  const none = boot(null); none.ask(); none.advance(60000);
+  assert.deepStrictEqual(none.requests, []);
+});
+
+test('a start-up surge is not reported: only a load that stays close to the limit', () => {
+  const h = metered();
+  h.power[DUST] = { current: 31.5, apower: 6900 };      // a motor starting
+  live(h, 10000);
+  h.power[DUST] = { current: 5.1, apower: 1150 };       // ... and running
+  live(h, 120000);
+  assert.deepStrictEqual(h.notices, []);
+  const st = h.ask();
+  assert.strictEqual(st.load, 'ok');
+  assert.strictEqual(st.relay.amps, 5.1);
+  assert.strictEqual(st.relay.watts, 1150);
+  assert.ok(st.relay.peak >= 5.1);
+});
+
+test('close to the limit: told once, with the figures, and nothing is switched', () => {
+  const h = metered();
+  h.power[DUST] = { current: 7, apower: 1600 };         // 8 A relay: 80 % is 6.4 A
+  live(h, 9000);
+  assert.deepStrictEqual(h.notices, [], 'not in the first seconds');
+  live(h, 40000);
+  assert.deepStrictEqual(titles(h), ["The dust extractor is close to its relay's limit"]);
+  assert.deepStrictEqual(Object.assign({}, h.notices[0].details), { Drawing: '7 A', 'Relay limit': '8 A', Shelly: DUST });
+  assert.ok(/7 A/.test(h.notices[0].message) && /8 A/.test(h.notices[0].message) && /contactor/.test(h.notices[0].message));
+  live(h, 300000);
+  assert.strictEqual(h.notices.length, 1, 'once per run');
+  const st = h.ask();
+  assert.strictEqual(st.load, 'near');
+  assert.ok(/close to the relay's limit/.test(st.recent[0].why));
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'the relay is left alone');
+  assert.deepStrictEqual(h.sent, [], 'and so is the machine');
+});
+
+test('over the limit: a stronger notice, again once, and after a restart once more', () => {
+  const h = metered();
+  h.power[DUST] = { current: 7.2 }; live(h, 40000);
+  h.power[DUST] = { current: 9.46 }; live(h, 9000);
+  assert.strictEqual(h.notices.length, 1);
+  live(h, 40000);
+  assert.deepStrictEqual(titles(h), ["The dust extractor is close to its relay's limit", 'The dust extractor draws more than its relay can switch']);
+  assert.strictEqual(h.notices[1].details.Drawing, '9.5 A');
+  assert.ok(/weld shut/.test(h.notices[1].message));
+  assert.strictEqual(h.ask().load, 'over');
+  h.power[DUST] = { current: 7.2 }; live(h, 120000);
+  assert.strictEqual(h.notices.length, 2, 'falling back to "close" is not news');
+  // off, and on again: a new run is told again, and straight to the point
+  h.ask({ action: 'off' }); h.answer(); live(h, 5000);
+  assert.strictEqual(h.ask().load, null);
+  assert.strictEqual(h.ask().relay.peak, null);
+  h.power[DUST] = { current: 9.46 };
+  h.ask({ action: 'on' }); h.answer(); live(h, 60000);
+  assert.deepStrictEqual(titles(h).slice(2), ['The dust extractor draws more than its relay can switch']);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false', 'id=0&on=true']);
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('an overloaded vacuum pump is reported, never switched off, and the job is not paused for it', () => {
+  const h = metered(Object.assign({}, BOTH, { devices: Object.assign({}, BOTH.devices, { pump: Object.assign({}, BOTH.devices.pump, { guard: true, panelPin: -1 }), dust: Object.assign({}, BOTH.devices.dust, { panelPin: -1 }) }) }), 'pump', PUMP);
+  h.state.jobStatus = 'running'; h.state.machineStatus = 'Run';
+  h.power[PUMP] = { current: 12.3 };
+  live(h, 120000);
+  assert.deepStrictEqual(titles(h), ['The vacuum pump draws more than its relay can switch']);
+  assert.deepStrictEqual(h.sets(PUMP), ['id=0&on=true'], 'the pump keeps holding the work');
+  assert.deepStrictEqual(h.sent, [], 'no feed hold');
+  assert.strictEqual(h.ask({}, 'pump').relay.output, true);
+});
+
+test('no figure, no claim: a relay that does not measure, and a model not known here', () => {
+  // an ordinary Shelly 1 Gen3: limit known, load not
+  let h = boot(CFG);
+  h.ask({ action: 'on' }); h.answer(); live(h, 120000);
+  let st = h.ask();
+  assert.deepStrictEqual(st.limit, { amps: 16, total: null });
+  assert.strictEqual(st.relay.amps, null);
+  assert.strictEqual(st.relay.watts, null);
+  assert.strictEqual(st.load, null);
+  // power but no current: the watts are shown, nothing is compared
+  h.power[DUST] = { apower: 5000 }; live(h, 60000);
+  st = h.ask();
+  assert.strictEqual(st.relay.watts, 5000);
+  assert.strictEqual(st.load, null);
+  assert.deepStrictEqual(h.notices, []);
+  // a plug whose limit is not known here: the amps are shown, no warning is invented
+  h = boot(CFG);
+  h.info[DUST] = { id: 'shellyplugsg3-aabbcc', model: 'S3PL-00112EU', gen: 3, app: 'PlugSG3', auth_en: false };
+  h.power[DUST] = { current: 40 };
+  h.ask({ action: 'on' }); h.answer(); live(h, 120000);
+  st = h.ask();
+  assert.strictEqual(st.limit, null);
+  assert.strictEqual(st.relay.amps, 40);
+  assert.strictEqual(st.load, null);
+  assert.deepStrictEqual(h.notices, []);
+  // nonsense in the status is ignored
+  h.power[DUST] = { current: 'lots', apower: null, errors: 'overpower' }; live(h, 30000);
+  st = h.ask();
+  assert.strictEqual(st.relay.amps, null);
+  assert.deepStrictEqual(st.relay.faults, []);
+  assert.deepStrictEqual(h.notices, []);
+});
+
+test("the Shelly's own protection is passed on: once per fault, and again if it comes back", () => {
+  const h = metered();
+  h.power[DUST] = { current: 3, errors: ['overtemp'] };
+  live(h, 30000);
+  assert.deepStrictEqual(titles(h), ['The Shelly of the dust extractor reports a fault']);
+  assert.ok(/it is too hot/.test(h.notices[0].message));
+  assert.strictEqual(h.notices[0].details.Fault, 'overtemp');
+  assert.deepStrictEqual(h.ask().relay.faults, ['overtemp']);
+  assert.ok(/reports a fault: it is too hot/.test(h.ask().recent[0].why));
+  live(h, 120000);
+  assert.strictEqual(h.notices.length, 1);
+  h.power[DUST] = { current: 3 }; live(h, 30000);
+  assert.deepStrictEqual(h.ask().relay.faults, []);
+  h.power[DUST] = { current: 3, errors: ['overpower', 'something_new'] }; live(h, 30000);
+  assert.strictEqual(h.notices.length, 2);
+  assert.ok(/too much power runs through it, and something_new/.test(h.notices[1].message), 'a fault not known here is passed on as it is');
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test("the relay's own temperature is passed on as it is: no threshold is made up for it", () => {
+  const h = boot(CFG);
+  h.power[DUST] = { temperature: { tC: 41.3, tF: 106.3 } };
+  h.ask(); h.answer(false); live(h, 12000);
+  let st = h.ask();
+  assert.strictEqual(st.relay.tempC, 41.3);
+  assert.strictEqual(st.relay.tempF, 106.3);
+  h.power[DUST] = { temperature: { tC: 96, tF: 204.8 } }; live(h, 120000);
+  assert.strictEqual(h.ask().relay.tempC, 96);
+  assert.deepStrictEqual(h.notices, [], 'a hot relay is reported when the Shelly itself reports a fault, not by a guess here');
+  assert.deepStrictEqual(h.sets(), []);
+  ['hot', null, { tC: 'x' }, 7].forEach((temperature) => { h.power[DUST] = { temperature }; live(h, 12000); assert.strictEqual(h.ask().relay.tempC, null); });
+});
+
+test('a Shelly that stops answering takes its figures with it', () => {
+  const h = metered();
+  h.power[DUST] = { current: 7, apower: 1600, temperature: { tC: 50, tF: 122 } }; live(h, 12000);
+  assert.strictEqual(h.ask().relay.amps, 7);
+  assert.strictEqual(h.ask().relay.tempC, 50);
+  for (let t = 0; t < 30000; t += 500) { h.advance(500); h.fail(); }
+  const st = h.ask();
+  assert.strictEqual(st.relay.reachable, false);
+  assert.strictEqual(st.relay.amps, null);
+  assert.strictEqual(st.relay.tempC, null);
+  assert.strictEqual(st.load, null);
+  assert.ok(!titles(h).some((t) => /limit|draws more/.test(t)), 'a stale figure is never reported');
+});
+
+test('the amps notice is remembered per address, and never decides whether a device works', () => {
+  const h = boot(null);
+  // the window saves a new address before the notice was confirmed: kept as not confirmed
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.7', ackHost: '' }) });
+  assert.strictEqual(h.stored.devices.dust.ackHost, '');
+  assert.strictEqual(h.ask().settings.ackHost, '');
+  h.ask({ action: 'on' }); h.answer();
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'the relay switches all the same');
+  // confirmed
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.7', ackHost: '10.0.0.7' }) });
+  assert.strictEqual(h.stored.devices.dust.ackHost, '10.0.0.7');
+  // a new address keeps the old confirmation, so the window can tell it has to ask again
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.8', ackHost: '10.0.0.7' }) });
+  assert.strictEqual(h.stored.devices.dust.ackHost, '10.0.0.7');
+  assert.strictEqual(h.stored.devices.dust.host, '10.0.0.8');
+  // saved without the field (an older window, a script): the address counts as confirmed
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9' }) });
+  assert.strictEqual(h.stored.devices.dust.ackHost, '10.0.0.9');
+  // nonsense is dropped
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9', ackHost: 'not an address!' }) });
+  assert.strictEqual(h.stored.devices.dust.ackHost, '');
+  // settings from 0.6 and earlier: every address already in use is confirmed, an empty tab is not
+  const old = boot(BOTH);
+  assert.strictEqual(old.ask().settings.ackHost, DUST);
+  assert.strictEqual(old.ask({}, 'pump').settings.ackHost, PUMP);
+  assert.strictEqual(old.ask({}, 'mist').settings.ackHost, '');
+});
+
 /* The window (config.html). It is only checked here as text; how it looks is checked in a browser. */
 const WINDOW = fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8');
 const WINDOW_STYLE = WINDOW.slice(WINDOW.indexOf('<style>'), WINDOW.indexOf('</style>'));
@@ -1474,6 +1735,28 @@ test('the window floats with a small even margin and takes the rest of the scree
     .forEach((q) => assert.ok(WINDOW_STYLE.indexOf('@media ' + q) > 0, 'a layout for ' + q));
   assert.ok(/@container \(max-width: 560px\) \{ \.sde-two \{ grid-template-columns: 1fr; \}/.test(WINDOW_STYLE), 'paired fields stack in a narrow card');
   assert.ok(!/user-scalable\s*=\s*no|maximum-scale/.test(WINDOW), 'zooming is never blocked');
+});
+
+test('a new Shelly address is saved only after the amps notice was confirmed', () => {
+  const save = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf("$('sde-save').addEventListener('click'"), WINDOW_SCRIPT.indexOf('function doSave()'));
+  assert.ok(/forms\[key\]\.host && forms\[key\]\.host !== forms\[key\]\.ackHost/.test(save), 'asked for every address that differs from the confirmed one');
+  assert.ok(/if \(need\.length\) \{\s*asking = need;[^}]*show\('ack'\);[^}]*return;\s*\}\s*doSave\(\);/.test(save), 'the save does not go out while the notice is up');
+  assert.ok(/\$\('sde-ack-ok'\)[\s\S]*?forms\[key\]\.ackHost = forms\[key\]\.host;[\s\S]*?doSave\(\);/.test(save), 'confirming records the address, then saves');
+  const back = save.slice(save.indexOf("$('sde-ack-back')"), save.indexOf("$('sde-ack-ok')"));
+  assert.ok(back.length > 20 && !/doSave|ackHost/.test(back), 'Go back saves nothing and confirms nothing');
+  assert.strictEqual((WINDOW_SCRIPT.match(/doSave\(\)/g) || []).length, 3, 'only Save and the confirmation can save (plus the function itself)');
+  assert.ok(/show\(asking \? 'ack' : 'main'\)/.test(WINDOW_SCRIPT), 'a status refresh does not take the notice away');
+  const notice = WINDOW.slice(WINDOW.indexOf('data-view="ack"'), WINDOW.indexOf('data-view="main"'));
+  ['Check the amps before you connect a machine', '120 V (USA, Canada)', 'contactor', 'electrician', 'rating plate'].forEach((t) => assert.ok(notice.indexOf(t) > 0, 'the notice says: ' + t));
+});
+
+test('the limit reminder is always under the address and never invents a number', () => {
+  assert.ok(/<span class="sde-limit" id="sde-limit"><\/span>/.test(WINDOW), 'always in the address card');
+  assert.ok(!/\$\('sde-limit'\)\.hidden/.test(WINDOW_SCRIPT), 'nothing hides it');
+  const fn = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('function limitFor('), WINDOW_SCRIPT.indexOf('/** In the state card'));
+  assert.ok(/t\.host === hostName/.test(fn) && /hostName === d\.settings\.host/.test(fn), 'a limit is only shown for the very address it was read from');
+  assert.ok(/found\.known && found\.limit\)/.test(fn) && /doesn't know this model's limit/.test(fn) && /A Shelly 1 switches up to 16 A, a Mini 8 A/.test(fn), 'known, not known, and not asked yet each have their own words');
+  assert.ok(!/<a\s/i.test(WINDOW), 'no link in the window: a click must never navigate ncSender away');
 });
 
 test('less motion is respected, and the pictures need nothing from the internet', () => {

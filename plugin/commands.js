@@ -87,6 +87,9 @@ var TRIGGERS = {
   job: null
 };
 var MAX_START_WAIT = 10;       // seconds
+var NEAR_LIMIT = 0.8;          // from this share of the relay's limit on, the load counts as close to it
+var LOAD_HOLD_MS = 15000;      // ... once it has stayed there this long: a motor's start-up surge is over by then
+var IDENTIFY_RETRY_MS = 60000; // how soon a Shelly that didn't say what it is is asked again
 
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
 // It must never stop by a timer either: no watchdog for it.
@@ -100,7 +103,8 @@ var KINDS = [
 
 var DEFAULTS = {
   host: '', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
-  watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0
+  watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0,
+  ackHost: ''   // the address the amps notice was confirmed for; a new address asks again
 };
 
 function newDevice(kind) {
@@ -130,7 +134,23 @@ function newDevice(kind) {
       lastPollAt: 0,
       armedAt: 0,          // when the watchdog timer was last set by this file; 0 when it isn't
       timer: null,         // the Shelly's own timer as last read: { startedAt, duration } or null
-      lostSince: 0         // when the Shelly first stopped answering; 0 while it answers
+      lostSince: 0,        // when the Shelly first stopped answering; 0 while it answers
+      // What the relay is, and what runs through it (a metering relay only).
+      info: null,          // { model, app, id, name } as the Shelly gave it, once it has
+      infoBusy: false,
+      infoAt: 0,           // when it was last asked
+      limit: null,         // { amps, total } read from the model number; null for a model not known here
+      amps: null,          // the current right now; null on a relay that doesn't measure it
+      watts: null,
+      tempC: null,         // the relay's own temperature, which every Shelly switch reports
+      tempF: null,
+      peak: null,          // the highest current since it was switched on
+      faults: [],          // what the Shelly's own protection reports: overpower, overtemp ...
+      faultsTold: '',
+      load: null,          // 'ok' / 'near' / 'over' against the limit; null when either is unknown
+      nearSince: 0,
+      overSince: 0,
+      loadTold: null       // the operator has been told about 'near' or 'over' in this run
     },
     // What the safety options go by.
     watch: {
@@ -236,7 +256,9 @@ function sanitize(raw, autoByDefault, canTimer, preset, canWait) {
     guard: !!src.guard,
     needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed,
     offMode: src.offMode === 'rest' || src.offMode === 'now' ? src.offMode : first.offMode,
-    startWaitSec: canWait === false ? 0 : clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec)
+    startWaitSec: canWait === false ? 0 : clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec),
+    // Settings from before 0.7 have no such field: an address that was already in use counts as confirmed.
+    ackHost: typeof src.ackHost === 'string' ? cleanHost(src.ackHost) : cleanHost(src.host)
   };
 }
 
@@ -566,6 +588,7 @@ function poll(d, now) {
       relay.error = problem;
       if (!relay.reachable) {
         relay.output = null;
+        relay.amps = null; relay.watts = null; relay.tempC = null; relay.tempF = null; relay.load = null;
         if (!relay.lostSince) relay.lostSince = Date.now();
       }
       if (d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
@@ -582,6 +605,8 @@ function poll(d, now) {
     relay.timer = typeof body.timer_started_at === 'number'
       ? { startedAt: body.timer_started_at, duration: body.timer_duration } : null;
     d.panel.want = out;
+    identify(d, s);
+    watchLoad(d, s, body, out);
     var check = d.watch.checkAt;
     d.watch.checkAt = 0;
     if (out) {
@@ -606,6 +631,109 @@ function poll(d, now) {
 
 /** False only when the Shelly last confirmed "off" and nothing has asked for "on" since. */
 function believedOn(d) { return d.relay.target === true || (d.relay.target === null && d.relay.known !== false); }
+
+/* ---------- what the relay can carry ---------- */
+
+/**
+ * The relay's switching limit, read from its model number. Null for a model not known here:
+ * then nothing is claimed, and the window only reminds the operator to check.
+ *
+ * Shelly names its switches S<generation>SW-0<channels><X or P><amps><region>:
+ * S3SW-001X16EU is a one-channel 16 A relay, S3SW-001P8EU an 8 A one with metering,
+ * SNSW-001X15UL the 15 A version for North America. A two-channel 16 A model carries
+ * 16 A in total and 10 A on each channel. The Ogemray 25A is a 25 A relay with Shelly inside.
+ */
+function relayLimit(info) {
+  if (!info || typeof info !== 'object') return null;
+  var model = String(info.model || '').toUpperCase();
+  var m = /^S[N34]SW-[01]0([12])([XP])(8|15|16)(EU|UL)$/.exec(model);
+  if (m) {
+    if (m[1] === '2') return m[3] === '16' ? { amps: 10, total: 16 } : null;
+    return { amps: parseInt(m[3], 10), total: null };
+  }
+  var who = (model + ' ' + String(info.app || '') + ' ' + String(info.id || '')).toLowerCase();
+  if (model === 'S3PB-000001' || who.indexOf('ogemray25a') >= 0) return { amps: 25, total: null };
+  return null;
+}
+
+function amps(n) { return (Math.round(n * 10) / 10) + ' A'; }
+
+/** Ask the Shelly what it is, once per address. It only tells the window and the load check what the limit is. */
+function identify(d, s) {
+  var relay = d.relay;
+  if (relay.info || relay.infoBusy || !hasHttp()) return;
+  var now = Date.now();
+  if (relay.infoAt && now - relay.infoAt < IDENTIFY_RETRY_MS) return;
+  relay.infoAt = now;
+  relay.infoBusy = true;
+  var sent = pluginContext.http.request({ url: rpcUrl(s, 'Shelly.GetDeviceInfo', ''), timeoutMs: HTTP_TIMEOUT_MS }, function (res) {
+    relay.infoBusy = false;
+    if (d.cfg !== s || problemOf(res, s.host, 'gen')) return;
+    var info = parseJson(res.body);
+    relay.info = { model: String(info.model || ''), app: String(info.app || ''), id: String(info.id || ''), name: info.name ? String(info.name) : '' };
+    relay.limit = relayLimit(relay.info);
+  });
+  if (sent === false) relay.infoBusy = false;
+}
+
+var FAULTS = {
+  overtemp: 'it is too hot', overpower: 'too much power runs through it', overcurrent: 'too much current runs through it',
+  overvoltage: 'the mains voltage is too high', undervoltage: 'the mains voltage is too low'
+};
+
+/**
+ * What a metering relay says about its load, from one status reading. It only ever tells
+ * the operator: nothing is switched and no job is paused here. The Shelly has its own
+ * protection, and a vacuum pump must never be switched off by a guess.
+ */
+function watchLoad(d, s, body, on) {
+  var relay = d.relay;
+  var now = Date.now();
+  var i;
+  relay.amps = typeof body.current === 'number' && isFinite(body.current) ? Math.abs(body.current) : null;
+  relay.watts = typeof body.apower === 'number' && isFinite(body.apower) ? body.apower : null;
+  var temp = body.temperature && typeof body.temperature === 'object' ? body.temperature : null;
+  relay.tempC = temp && typeof temp.tC === 'number' && isFinite(temp.tC) ? temp.tC : null;
+  relay.tempF = temp && typeof temp.tF === 'number' && isFinite(temp.tF) ? temp.tF : null;
+
+  var faults = [];
+  if (Array.isArray(body.errors)) {
+    for (i = 0; i < body.errors.length && faults.length < 6; i++) if (typeof body.errors[i] === 'string') faults.push(body.errors[i]);
+  }
+  var key = faults.join(',');
+  if (key && key !== relay.faultsTold) {
+    var words = [];
+    for (i = 0; i < faults.length; i++) words.push(FAULTS.hasOwnProperty(faults[i]) ? FAULTS[faults[i]] : faults[i]);
+    note(d, on, 'The Shelly reports a fault: ' + words.join(', '));
+    tell("The Shelly of the " + d.name + ' reports a fault', 'Its own protection says ' + words.join(', and ') + '. Check the relay and the machine before you go on.',
+      { Fault: faults.join(', '), Shelly: s.host });
+  }
+  relay.faultsTold = key;
+  relay.faults = faults;
+
+  if (!on) { relay.peak = null; relay.load = null; relay.nearSince = 0; relay.overSince = 0; relay.loadTold = null; return; }
+  if (relay.amps === null) { relay.load = null; return; }
+  if (relay.peak === null || relay.amps > relay.peak) relay.peak = relay.amps;
+  var lim = relay.limit;
+  if (!lim) { relay.load = null; return; }
+  var level = relay.amps >= lim.amps ? 'over' : (relay.amps >= lim.amps * NEAR_LIMIT ? 'near' : 'ok');
+  relay.load = level;
+  if (level === 'ok') { relay.nearSince = 0; relay.overSince = 0; return; }
+  if (!relay.nearSince) relay.nearSince = now;
+  if (level === 'over') { if (!relay.overSince) relay.overSince = now; } else relay.overSince = 0;
+  var details = { Drawing: amps(relay.amps), 'Relay limit': amps(lim.amps) + (lim.total ? ' on each channel' : ''), Shelly: s.host };
+  if (relay.overSince && now - relay.overSince >= LOAD_HOLD_MS && relay.loadTold !== 'over') {
+    relay.loadTold = 'over';
+    note(d, true, 'Drawing ' + amps(relay.amps) + ': more than the relay can switch (' + amps(lim.amps) + ')');
+    tell('The ' + d.name + ' draws more than its relay can switch',
+      'It draws ' + amps(relay.amps) + ' and this Shelly is made for up to ' + amps(lim.amps) + '. An overloaded relay overheats, or its contacts weld shut. Fit a bigger relay or a contactor.', details);
+  } else if (!relay.loadTold && now - relay.nearSince >= LOAD_HOLD_MS) {
+    relay.loadTold = 'near';
+    note(d, true, 'Drawing ' + amps(relay.amps) + ': close to the relay\'s limit (' + amps(lim.amps) + ')');
+    tell('The ' + d.name + " is close to its relay's limit",
+      'It draws ' + amps(relay.amps) + ' and this Shelly switches up to ' + amps(lim.amps) + '. That leaves little margin for a motor. Think about a bigger relay or a contactor.', details);
+  }
+}
 
 /* ---------- on and off ---------- */
 
@@ -826,7 +954,7 @@ function testDevice(d, rawHost) {
     var info = parseJson(res.body);
     d.test = {
       state: 'ok', host: name, error: null,
-      device: { name: info.name || info.id || 'Shelly', model: info.app || info.model || '', gen: info.gen, auth: !!info.auth_en }
+      device: { name: info.name || info.id || 'Shelly', model: info.app || info.model || '', gen: info.gen, auth: !!info.auth_en, limit: relayLimit(info) }
     };
   });
   if (sent === false) d.test = { state: 'error', host: name, error: "That isn't an IP address or host name.", device: null };
@@ -877,6 +1005,10 @@ function saveSettings(raw) {
       d.relay.armedAt = 0;
       d.relay.timer = null;
       d.relay.lostSince = 0;
+      // Another address is another relay: what it is and what it carries are asked again.
+      d.relay.info = null; d.relay.infoAt = 0; d.relay.limit = null;
+      d.relay.amps = null; d.relay.watts = null; d.relay.tempC = null; d.relay.tempF = null; d.relay.peak = null; d.relay.faults = []; d.relay.faultsTold = '';
+      d.relay.load = null; d.relay.nearSince = 0; d.relay.overSince = 0; d.relay.loadTold = null;
       d.watch.expect = false;
       d.watch.tripped = false;
       d.watch.checkAt = 0;
@@ -905,8 +1037,17 @@ function statusOf(d, now) {
       reachable: d.relay.reachable,
       switching: d.relay.target,
       error: d.relay.error,
-      timer: d.relay.timer
+      timer: d.relay.timer,
+      amps: d.relay.amps,
+      watts: d.relay.watts,
+      tempC: d.relay.tempC,
+      tempF: d.relay.tempF,
+      peak: d.relay.peak,
+      faults: d.relay.faults
     },
+    device: d.relay.info ? { model: d.relay.info.model, app: d.relay.info.app, name: d.relay.info.name } : null,
+    limit: d.relay.limit,
+    load: d.relay.load,
     canTimer: d.canTimer,
     canWait: d.canWait,
     output: { registered: d.out.registered, name: d.label, command: outputCommand(d) },

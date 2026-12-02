@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.6.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.7.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
@@ -13,6 +13,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Mist coolant:** on at M7, off at M9, with an optional wait so the mist reaches the cutter first.
 - **Air assist:** on while the laser runs, or on M8 from your laser program.
 - **A switch on ncSender's main screen** for each. It shows the Shelly's real state.
+- **Amps check:** the window shows what your relay can switch, and on a metering relay the live current against that limit.
 - **Low-voltage devices** (up to 24 V), such as an air valve or a small pump, can run through the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly.
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
@@ -36,6 +37,17 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 2. Open **Dust & Vacuum**. On each tab type that Shelly's IP address, press **Test**, then **Save**.
 3. Press **On** and **Off** on each tab to check the wiring.
 4. For a switch on the main screen, turn on **Switch on the main screen** on that tab and **Save**.
+
+#### Amps check
+
+![The dust extractor tab on an 8 A relay: the load meter goes from 5.2 A to 7.1 A, close to the limit, then 9.6 A, more than the relay can switch. Then a new Shelly address is typed on the air assist tab, Test finds a 25 A relay, and Save opens the notice to check the amps, which is confirmed once.](docs/safety.gif)
+
+Always on. It only tells you: it never switches a device off and never pauses a job.
+
+- **Under the address:** the limit of the relay it found, read from its model number, or a reminder when it doesn't know the model.
+- **A new Shelly address:** Save first asks you to confirm, once, that you checked the amps.
+- **A metering relay** (1PM, 1PM Mini, 2PM, Ogemray 25A): the live current against the limit. You get a notice when it stays above 80 % of the limit for 15 seconds, and a stronger one when it stays above the limit.
+- **Every relay:** its temperature, and a notice when the Shelly's own protection reports a fault (too hot, too much power).
 
 #### Safety options
 
@@ -81,7 +93,7 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
 - Authentication must be off on the Shelly (it is off out of the box).
 - The laser as a trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 and choose **Flood coolant**.
 - In a macro, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
-- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist and the job pause have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the job pause and the load warnings of a metering relay have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 

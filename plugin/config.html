@@ -11,7 +11,7 @@
     height: calc(100vh - 2 * var(--sde-gap)) !important; height: calc(100dvh - 2 * var(--sde-gap)) !important; max-height: none !important; }
 
   .sde { --sde-accent: var(--color-accent, #1a9c8f); --sde-border: var(--color-border, #d3d9e1); --sde-muted: var(--color-surface-muted, #f1f4f8);
-    --sde-text: var(--color-text-primary, #17202b); --sde-text2: var(--color-text-secondary, #5b6776); --sde-ok: var(--sde-accent); --sde-bad: #d6453d; --sde-info: #3b82f6;
+    --sde-text: var(--color-text-primary, #17202b); --sde-text2: var(--color-text-secondary, #5b6776); --sde-ok: var(--sde-accent); --sde-bad: #d6453d; --sde-warn: #d98a00; --sde-info: #3b82f6;
     width: 100%; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
     background: var(--color-surface, #fff); color: var(--sde-text);
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-size: 15px; line-height: 1.45; text-align: left; }
@@ -69,6 +69,24 @@
   #sde-root .sde-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .15s; }
   #sde-root .sde-switch[aria-checked="true"] { background: var(--sde-accent); }
   #sde-root .sde-switch[aria-checked="true"]::after { transform: translateX(22px); }
+  /* What the relay can carry, and what runs through it. */
+  .sde-limit { display: block; margin-top: 8px; padding: 7px 10px; border-left: 3px solid var(--sde-warn); border-radius: 0 8px 8px 0;
+    background: color-mix(in srgb, var(--sde-warn) 10%, transparent); font-size: .86rem; line-height: 1.4; color: var(--sde-text2); }
+  .sde-limit b { color: var(--sde-text); }
+  .sde-load { flex: 1 1 100%; min-width: 0; font-size: .86rem; color: var(--sde-text2); }
+  .sde-load b { color: var(--sde-text); }
+  .sde-meter { height: 8px; border-radius: 4px; background: var(--sde-muted); overflow: hidden; margin: 2px 0 6px; }
+  .sde-meter i { display: block; height: 100%; border-radius: 4px; background: var(--sde-accent); transition: width .6s; }
+  .sde-load.near .sde-meter i { background: var(--sde-warn); } .sde-load.over .sde-meter i { background: var(--sde-bad); }
+  .sde-load.near b { color: var(--sde-warn); } .sde-load.over b { color: var(--sde-bad); }
+  /* The amps notice, asked once for each new Shelly address. */
+  .sde-ack { width: 100%; max-width: 720px; margin: 0 auto; border-left: 4px solid var(--sde-warn); }
+  .sde-ack h4 { margin: 0 0 8px; font-size: 1.1rem; color: var(--sde-text); }
+  .sde-ack p, .sde-ack li { line-height: 1.5; color: var(--sde-text2); } .sde-ack p { margin: 0 0 10px; } .sde-ack b { color: var(--sde-text); }
+  .sde-ack ul { margin: 0 0 12px; padding-left: 20px; } .sde-ack li { margin-bottom: 5px; }
+  .sde-ack-list { margin: 0 0 12px; display: grid; gap: 6px; }
+  .sde-ack-list div { background: var(--sde-muted); border-radius: 8px; padding: 8px 10px; color: var(--sde-text2); }
+  .sde-ack-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin: 14px 0 8px; }
   .sde-error { background: color-mix(in srgb, var(--sde-bad) 12%, transparent); color: var(--sde-bad); border-radius: 10px; padding: 10px 12px; font-weight: 600; }
   .sde-log div { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--sde-border); min-width: 0; }
   .sde-log div:last-child { border-bottom: 0; }
@@ -175,6 +193,25 @@
       <p>It needs ncSender 2.0.225 or newer. Update ncSender, check that the plugin is switched on in Settings &rarr; Plugins, then open this again.</p>
     </div>
 
+    <div class="sde-view" data-view="ack" hidden>
+      <div class="sde-card sde-ack">
+        <h4>Check the amps before you connect a machine</h4>
+        <p>A relay can only switch so much current. A machine that draws more overheats the relay, or welds its contacts shut, and then it can't be switched off any more.</p>
+        <div class="sde-ack-list" id="sde-ack-list"></div>
+        <ul>
+          <li>Read the amps (A) on your machine's rating plate, or divide its watts by your mains voltage.</li>
+          <li><b>On 120 V (USA, Canada)</b> a machine draws about twice the amps it does on 230 V: 1500 W is 6.5 A on 230 V and 12.5 A on 120 V.</li>
+          <li>A motor draws several times that for a moment when it starts. Leave a wide margin, or let the relay switch a contactor.</li>
+          <li>If you are not sure, ask an electrician.</li>
+        </ul>
+        <div class="sde-ack-actions">
+          <button class="sde-btn sec" id="sde-ack-back" type="button">Go back</button>
+          <button class="sde-btn" id="sde-ack-ok" type="button">I have checked the amps: save</button>
+        </div>
+        <span class="sde-hint">Asked once for each new Shelly address. The relays and their limits are listed in the plugin's README on GitHub.</span>
+      </div>
+    </div>
+
     <div class="sde-view sde-main" data-view="main" hidden>
      <div class="sde-stage">
       <div class="sde-scene" id="sde-scene" aria-hidden="true"></div>
@@ -187,6 +224,7 @@
           <button id="sde-off" type="button" aria-pressed="false">Off</button>
           <button id="sde-on" type="button" aria-pressed="false">On</button>
         </div>
+        <div class="sde-load" id="sde-load" hidden></div>
       </div>
 
       <div class="sde-error" id="sde-error" hidden></div>
@@ -203,6 +241,7 @@
           <button class="sde-btn sec" id="sde-test" type="button">Test</button>
         </div>
         <span class="sde-hint" id="sde-test-out"></span>
+        <span class="sde-limit" id="sde-limit"></span>
         <label class="sde-field">Relay channel
           <span class="sde-unit"><input class="sde-input" id="sde-channel" type="number" min="0" max="7" step="1" inputmode="numeric"> 0, unless the Shelly has several outputs</span>
         </label>
@@ -303,6 +342,7 @@
   var tested = {};        // Test was pressed for this device in this window
   var savedAt = 0;
   var saveError = null;   // why the last Save was refused
+  var asking = null;      // the devices whose new address waits for the amps notice to be confirmed
   // The controller's outputs: how many, which have a switch already, which another plugin uses.
   var ports = { count: 0, switches: {}, taken: {}, aux: [] };
   // The main-screen switch of each device (an entry in ncSender's Auxiliary Outputs),
@@ -697,7 +737,10 @@
     $('sde-seg').setAttribute('aria-label', d.title);
     cls($('sde-now'), 'sde-card sde-now' + (s.on && !s.pending ? ' on' : ''));
     renderScene(cur);
-    flag($('sde-error'), saveError || (hasHost ? r.error : null));
+    var faults = hasHost && r.faults && r.faults.length ? 'The Shelly reports a fault: ' + r.faults.map(function (name) { return FAULTS[name] || name; }).join(', ') + '.' : null;
+    flag($('sde-error'), saveError || (hasHost ? (r.error || faults) : null));
+    renderLoad(d, r, s);
+    renderLimit(d, f);
 
     text($('sde-host-label'), 'Shelly address for ' + w.it);
     $('sde-enabled').setAttribute('aria-checked', f.enabled ? 'true' : 'false');
@@ -762,7 +805,66 @@
     }).join('') : '<div><span class="sde-hint">Nothing switched yet.</span></div>');
 
     renderSave();
-    show('main');
+    show(asking ? 'ack' : 'main');
+  }
+
+  var FAULTS = { overtemp: 'it is too hot', overpower: 'too much power', overcurrent: 'too much current', overvoltage: 'mains voltage too high', undervoltage: 'mains voltage too low' };
+  function amps(n) { return (Math.round(n * 10) / 10) + ' A'; }
+  function limitWords(lim) { return lim.total ? amps(lim.amps) + ' on this channel (' + amps(lim.total) + ' on both together)' : amps(lim.amps); }
+
+  /** The limit of the relay behind an address, when it is known: from Test, or from the Shelly in use. */
+  function limitFor(key, hostName) {
+    var d = st.devices[key], t = d.test;
+    if (!hostName) return { known: false };
+    if (tested[key] && t && t.state === 'ok' && t.host === hostName && t.device) return { known: true, limit: t.device.limit || null };
+    if (hostName === d.settings.host && d.device) return { known: true, limit: d.limit || null };
+    return { known: false };
+  }
+
+  /** Under the address: what this relay can switch, or the reminder to find out. Always there. */
+  function renderLimit(d, f) {
+    var typed = $('sde-host').value.trim();
+    var found = limitFor(cur, typed);
+    var msg;
+    if (found.known && found.limit) msg = '<b>This Shelly switches up to ' + esc(limitWords(found.limit)) + '.</b> Your machine must draw less. Check the amps on its rating plate.';
+    else if (found.known) msg = "<b>Check the amps.</b> The plugin doesn't know this model's limit: read it from the label. Your machine must draw less.";
+    else msg = '<b>Check the amps.</b> A Shelly 1 switches up to 16 A, a Mini 8 A. Your machine must draw less, and on 120 V it draws about twice what it does on 230 V.';
+    html($('sde-limit'), msg);
+  }
+
+  /** In the state card: what runs through a metering relay right now against its limit, and how warm the relay is. */
+  function renderLoad(d, r, s) {
+    var el = $('sde-load');
+    var on = s.on && !s.pending;
+    var a = on && typeof r.amps === 'number' ? r.amps : null, w = on && typeof r.watts === 'number' ? r.watts : null;
+    var warm = r.reachable !== false && typeof r.tempC === 'number'
+      ? 'Relay temperature ' + Math.round(r.tempC) + ' °C' + (typeof r.tempF === 'number' ? ' (' + Math.round(r.tempF) + ' °F)' : '') : '';
+    if (!d.settings.host || (a === null && w === null && !warm)) { el.hidden = true; return; }
+    var lim = d.limit || null;
+    var extra = (a !== null && w !== null ? ' · ' + Math.round(w) + ' W' : '') + (typeof r.peak === 'number' && a !== null && r.peak > a + 0.05 ? ' · peak ' + amps(r.peak) : '');
+    var out = '', level = '';
+    if (a !== null && lim) {
+      level = d.load === 'over' || d.load === 'near' ? d.load : 'ok';
+      var share = Math.max(2, Math.min(100, Math.round(a / lim.amps * 100)));
+      out = '<div class="sde-meter"><i style="width:' + share + '%"></i></div>'
+        + '<b>' + esc(amps(a)) + '</b> of ' + esc(amps(lim.amps)) + esc(extra)
+        + (level === 'over' ? ' · <b>more than the relay can switch</b>' : (level === 'near' ? " · <b>close to the relay's limit</b>" : ''));
+    } else if (a !== null || w !== null) {
+      out = 'Drawing <b>' + esc(a !== null ? amps(a) : Math.round(w) + ' W') + '</b>' + esc(extra);
+    }
+    if (warm) out += (out ? '<br>' : '') + esc(warm);
+    cls(el, 'sde-load' + (level ? ' ' + level : ''));
+    html(el, out);
+    el.hidden = false;
+  }
+
+  /** The amps notice: every device whose address is new since it was last confirmed. */
+  function renderAck() {
+    html($('sde-ack-list'), asking.map(function (key) {
+      var found = limitFor(key, forms[key].host);
+      return '<div><b>' + esc(st.devices[key].title) + '</b> · ' + esc(forms[key].host) + ' · '
+        + (found.known && found.limit ? 'this Shelly switches up to <b>' + esc(limitWords(found.limit)) + '</b>' : 'its limit is on its label and in its manual') + '</div>';
+    }).join(''));
   }
 
   function renderSave() {
@@ -794,6 +896,7 @@
       if (!forms) return;
       read(); saveError = null;
       if (id === 'sde-pin') { renderPins(); renderOutput(); }
+      if (id === 'sde-host' && st) renderLimit(st.devices[cur], forms[cur]);
       // These change which fields apply, and the words under them.
       if (id === 'sde-trigger' || id === 'sde-offmode' || id === 'sde-wait') render();
       renderSave();
@@ -816,6 +919,27 @@
       var key = st.order[i], pin = forms[key].panelPin;
       if (pin >= 0 && ports.taken[pin]) { saveError = st.devices[key].title + ': P' + pin + ' is used by ' + ports.taken[pin] + '. Pick another output for the switch.'; render(); return; }
     }
+    // A new Shelly address: the amps notice comes first, once.
+    var need = st.order.filter(function (key) { return forms[key].host && forms[key].host !== forms[key].ackHost; });
+    if (need.length) {
+      asking = need; saveError = null; renderAck(); show('ack');
+      // Start at the top of the notice, whatever was scrolled to before.
+      root.scrollTop = 0; root.querySelector('.sde-body').scrollTop = 0;
+      return;
+    }
+    doSave();
+  });
+
+  $('sde-ack-back').addEventListener('click', function () { asking = null; render(); });
+  $('sde-ack-ok').addEventListener('click', function () {
+    if (!asking || !forms) return;
+    asking.forEach(function (key) { forms[key].ackHost = forms[key].host; });
+    asking = null;
+    show('main');
+    doSave();
+  });
+
+  function doSave() {
     $('sde-save').disabled = true;
     ask({ action: 'save', settings: forms }).then(function (s) {
       if (!s) return;
@@ -832,7 +956,7 @@
         return loadPorts();
       });
     });
-  });
+  }
 
   // Keep the window current while it is open; stop once the dialog is gone.
   var beats = 0;
