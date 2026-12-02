@@ -71,6 +71,7 @@ var SETTLE_MS = 1500;          // the machine must be at rest this long before a
 var RETRY_MS = 3000;
 var MAX_ATTEMPTS = 15;         // a minute or two of retries, then give up
 var HTTP_TIMEOUT_MS = 4000;
+var GIVE_UP_MS = 8000;         // a request the host never answers, not even with its own timeout, is given up after this
 var MAX_RECENT = 8;
 var PANEL_GAP_MS = 1000;       // at most one M64/M65 a second per switch
 var RESET = '\u0018';          // soft reset (Ctrl-X)
@@ -322,6 +323,47 @@ function setQuery(s, on, timed) {
   return 'id=' + s.channel + '&on=' + (on ? 'true' : 'false') + (on && timed ? '&toggle_after=' + WATCHDOG_SEC : '');
 }
 
+/**
+ * One request to a Shelly. False when it could not even be sent. It never throws,
+ * and neither does the answer: a host that fails must not take the plugin's timer,
+ * the window or a running job down with it.
+ *
+ * Every request is answered exactly once. If the host never calls back, not even with
+ * its own timeout, giveUp() answers for it: otherwise a relay would stay "busy" for good
+ * and could not be switched off any more.
+ */
+var waiting = [];
+function request(url, done) {
+  var call = { at: Date.now(), over: false, finish: null };
+  call.finish = function (res) {
+    if (call.over) return;
+    call.over = true;
+    try { done(res); } catch (e) { log('answer: ' + (e && e.message ? e.message : e)); }
+  };
+  var sent = false;
+  try { sent = pluginContext.http.request({ url: url, timeoutMs: HTTP_TIMEOUT_MS }, call.finish) !== false; } catch (e) { sent = false; }
+  if (!sent) { call.over = true; return false; }
+  if (!call.over) waiting.push(call);
+  return true;
+}
+
+/** Answer, as "no answer", every request the host has left hanging for too long. */
+function giveUp(now) {
+  if (!waiting.length) return;
+  var still = [];
+  var late = [];
+  for (var i = 0; i < waiting.length; i++) {
+    var call = waiting[i];
+    if (call.over) continue;
+    if (now - call.at >= GIVE_UP_MS) late.push(call); else still.push(call);
+  }
+  waiting = still;
+  for (var j = 0; j < late.length; j++) late[j].finish({ ok: false, status: 0, body: '', error: 'no answer' });
+}
+
+/** Text from an answer, or '' when it is anything else. */
+function str(value, max) { return typeof value === 'string' ? value.slice(0, max || 80) : ''; }
+
 function parseJson(text) {
   try { var v = JSON.parse(text); return v && typeof v === 'object' ? v : null; } catch (e) { return null; }
 }
@@ -447,11 +489,20 @@ function holdJob(d) {
 function trip(d, what, problem) {
   log(d.title + ' ' + what + (problem ? ': ' + problem : ''));
   if (!d.cfg.guard || d.watch.tripped) return;
-  if (!holdJob(d)) return;
-  d.watch.tripped = true;
-  note(d, false, 'Job paused: ' + what);
   var details = { Shelly: d.cfg.host };
   if (problem) details.Problem = problem;
+  if (!holdJob(d)) {
+    // No job running: nothing to pause, nothing to say. A job that is running and could
+    // not be paused (the controller took no command) must not go on unnoticed.
+    var st = serverState();
+    if (!st || String(st.jobStatus || '') !== 'running' || machineIs(st, 'check')) return;
+    d.watch.tripped = true;
+    note(d, false, "Couldn't pause the job: " + what);
+    tell('The ' + d.name + ' ' + what + ", and the job couldn't be paused", 'Pause the job yourself, then get it running again.', details);
+    return;
+  }
+  d.watch.tripped = true;
+  note(d, false, 'Job paused: ' + what);
   tell('Job paused: the ' + d.name + ' ' + what, 'Get it running again, then resume the job.', details);
 }
 
@@ -477,10 +528,7 @@ function arm(d, s, timed) {
   if (relay.busy || relay.target !== null) return;
   relay.busy = true;
   relay.epoch++;
-  var sent = pluginContext.http.request({
-    url: rpcUrl(s, 'Switch.Set', setQuery(s, true, timed)),
-    timeoutMs: HTTP_TIMEOUT_MS
-  }, function (res) {
+  var sent = request(rpcUrl(s, 'Switch.Set', setQuery(s, true, timed)), function (res) {
     relay.busy = false;
     relay.epoch++;
     if (d.cfg.host === s.host && d.cfg.channel === s.channel && !problemOf(res, s.host, 'was_on')) {
@@ -518,10 +566,7 @@ function flush(d, now) {
   var timed = on && s.watchdog;
   relay.busy = true;
   relay.epoch++;
-  var sent = pluginContext.http.request({
-    url: rpcUrl(s, 'Switch.Set', setQuery(s, on, timed)),
-    timeoutMs: HTTP_TIMEOUT_MS
-  }, function (res) {
+  var sent = request(rpcUrl(s, 'Switch.Set', setQuery(s, on, timed)), function (res) {
     relay.busy = false;
     relay.epoch++;
     // The address was changed while this was on its way: the answer is another device's.
@@ -529,6 +574,8 @@ function flush(d, now) {
     if (current.host !== s.host || current.channel !== s.channel) { flush(d, Date.now()); return; }
     var problem = problemOf(res, s.host, 'was_on');
     if (!problem) {
+      // On from off, or off: what it carried before says nothing about now. (A second "on" while it runs changes nothing.)
+      if (!(wasOn && on)) clearLoad(relay);
       relay.output = on;
       relay.known = on;
       relay.reachable = true;
@@ -542,6 +589,7 @@ function flush(d, now) {
     }
     relay.reachable = !!(res && res.status);
     relay.error = problem;
+    if (!relay.reachable) { relay.amps = null; relay.watts = null; relay.tempC = null; relay.tempF = null; relay.load = null; relay.nearSince = 0; relay.overSince = 0; }
     // Asked for the opposite meanwhile: that is what matters now.
     if (relay.target !== on) { relay.attempts = 0; relay.retryAt = 0; flush(d, Date.now()); return; }
     relay.attempts++;
@@ -575,10 +623,7 @@ function poll(d, now) {
   relay.lastPollAt = now;
   relay.polling = true;
   var epoch = relay.epoch;
-  var sent = pluginContext.http.request({
-    url: rpcUrl(s, 'Switch.GetStatus', 'id=' + s.channel),
-    timeoutMs: HTTP_TIMEOUT_MS
-  }, function (res) {
+  var sent = request(rpcUrl(s, 'Switch.GetStatus', 'id=' + s.channel), function (res) {
     relay.polling = false;
     // Settings changed, or a switch went out, while this was on its way: it is stale.
     if (d.cfg !== s || relay.epoch !== epoch || relay.busy || relay.target !== null) return;
@@ -588,7 +633,7 @@ function poll(d, now) {
       relay.error = problem;
       if (!relay.reachable) {
         relay.output = null;
-        relay.amps = null; relay.watts = null; relay.tempC = null; relay.tempF = null; relay.load = null;
+        relay.amps = null; relay.watts = null; relay.tempC = null; relay.tempF = null; relay.load = null; relay.nearSince = 0; relay.overSince = 0;
         if (!relay.lostSince) relay.lostSince = Date.now();
       }
       if (d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
@@ -645,18 +690,27 @@ function believedOn(d) { return d.relay.target === true || (d.relay.target === n
  */
 function relayLimit(info) {
   if (!info || typeof info !== 'object') return null;
-  var model = String(info.model || '').toUpperCase();
+  var model = str(info.model).toUpperCase();
   var m = /^S[N34]SW-[01]0([12])([XP])(8|15|16)(EU|UL)$/.exec(model);
   if (m) {
     if (m[1] === '2') return m[3] === '16' ? { amps: 10, total: 16 } : null;
     return { amps: parseInt(m[3], 10), total: null };
   }
-  var who = (model + ' ' + String(info.app || '') + ' ' + String(info.id || '')).toLowerCase();
+  var who = (model + ' ' + str(info.app) + ' ' + str(info.id)).toLowerCase();
   if (model === 'S3PB-000001' || who.indexOf('ogemray25a') >= 0) return { amps: 25, total: null };
   return null;
 }
 
 function amps(n) { return (Math.round(n * 10) / 10) + ' A'; }
+
+/**
+ * Forget what the relay was carrying. After a switch, a lost Shelly or a new address the
+ * old figures are not true any more, and a new run is judged, and reported, afresh.
+ */
+function clearLoad(relay) {
+  relay.amps = null; relay.watts = null; relay.peak = null;
+  relay.load = null; relay.nearSince = 0; relay.overSince = 0; relay.loadTold = null;
+}
 
 /** Ask the Shelly what it is, once per address. It only tells the window and the load check what the limit is. */
 function identify(d, s) {
@@ -666,11 +720,11 @@ function identify(d, s) {
   if (relay.infoAt && now - relay.infoAt < IDENTIFY_RETRY_MS) return;
   relay.infoAt = now;
   relay.infoBusy = true;
-  var sent = pluginContext.http.request({ url: rpcUrl(s, 'Shelly.GetDeviceInfo', ''), timeoutMs: HTTP_TIMEOUT_MS }, function (res) {
+  var sent = request(rpcUrl(s, 'Shelly.GetDeviceInfo', ''), function (res) {
     relay.infoBusy = false;
     if (d.cfg !== s || problemOf(res, s.host, 'gen')) return;
     var info = parseJson(res.body);
-    relay.info = { model: String(info.model || ''), app: String(info.app || ''), id: String(info.id || ''), name: info.name ? String(info.name) : '' };
+    relay.info = { model: str(info.model), app: str(info.app), id: str(info.id), name: str(info.name) };
     relay.limit = relayLimit(relay.info);
   });
   if (sent === false) relay.infoBusy = false;
@@ -711,7 +765,7 @@ function watchLoad(d, s, body, on) {
   relay.faultsTold = key;
   relay.faults = faults;
 
-  if (!on) { relay.peak = null; relay.load = null; relay.nearSince = 0; relay.overSince = 0; relay.loadTold = null; return; }
+  if (!on) { var a = relay.amps, w = relay.watts; clearLoad(relay); relay.amps = a; relay.watts = w; return; }
   if (relay.amps === null) { relay.load = null; return; }
   if (relay.peak === null || relay.amps > relay.peak) relay.peak = relay.amps;
   var lim = relay.limit;
@@ -821,10 +875,14 @@ function inspect(commands, context) {
             var lasing = !!(context && context.laserMode);
             if (d.cfg.trigger === 'spindle' && lasing) continue;
             if (d.cfg.trigger === 'laser' && !lasing) continue;
-            if (machineIs(serverState(), 'check')) continue;
+            var st = serverState();
+            if (machineIs(st, 'check')) continue;
+            // A line is only ever added to a job when the machine's state could be read:
+            // without it there is no telling a check-mode run from a real one.
+            var stateKnown = !!st && typeof st === 'object' && typeof st.machineStatus === 'string';
             // Only where it is off (or being switched off): a second M7 while it runs needs no wait.
             var running = d.relay.target === true || (d.relay.target === null && d.relay.known === true);
-            if (d.canWait && d.cfg.startWaitSec > 0 && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
+            if (d.canWait && d.cfg.startWaitSec > 0 && stateKnown && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
               wait = Math.max(wait, d.cfg.startWaitSec);
             }
             startDevice(d, trigger.started + ' (M' + code + ')');
@@ -877,6 +935,7 @@ function onBeforeCommand(commands, context, _settings) {
 function tick() {
   load();
   var now = Date.now();
+  giveUp(now);
   var st = serverState();
   var i, d, s;
   if (st) {
@@ -947,14 +1006,17 @@ function testDevice(d, rawHost) {
   var name = cleanHost(rawHost);
   if (!name) { d.test = { state: 'error', host: '', error: "That isn't an IP address or host name.", device: null }; return; }
   d.test = { state: 'working', host: name, error: null, device: null };
-  var sent = pluginContext.http.request({ url: 'http://' + name + '/rpc/Shelly.GetDeviceInfo', timeoutMs: HTTP_TIMEOUT_MS }, function (res) {
+  var sent = request('http://' + name + '/rpc/Shelly.GetDeviceInfo', function (res) {
     if (d.test.host !== name || d.test.state !== 'working') return;
     var problem = problemOf(res, name, 'gen');
     if (problem) { d.test = { state: 'error', host: name, error: problem, device: null }; return; }
     var info = parseJson(res.body);
     d.test = {
       state: 'ok', host: name, error: null,
-      device: { name: info.name || info.id || 'Shelly', model: info.app || info.model || '', gen: info.gen, auth: !!info.auth_en, limit: relayLimit(info) }
+      device: {
+        name: str(info.name) || str(info.id) || 'Shelly', model: str(info.app) || str(info.model),
+        gen: typeof info.gen === 'number' && isFinite(info.gen) ? info.gen : null, auth: info.auth_en === true, limit: relayLimit(info)
+      }
     };
   });
   if (sent === false) d.test = { state: 'error', host: name, error: "That isn't an IP address or host name.", device: null };
@@ -1007,8 +1069,7 @@ function saveSettings(raw) {
       d.relay.lostSince = 0;
       // Another address is another relay: what it is and what it carries are asked again.
       d.relay.info = null; d.relay.infoAt = 0; d.relay.limit = null;
-      d.relay.amps = null; d.relay.watts = null; d.relay.tempC = null; d.relay.tempF = null; d.relay.peak = null; d.relay.faults = []; d.relay.faultsTold = '';
-      d.relay.load = null; d.relay.nearSince = 0; d.relay.overSince = 0; d.relay.loadTold = null;
+      clearLoad(d.relay); d.relay.tempC = null; d.relay.tempF = null; d.relay.faults = []; d.relay.faultsTold = '';
       d.watch.expect = false;
       d.watch.tripped = false;
       d.watch.checkAt = 0;
@@ -1094,7 +1155,9 @@ function onRequest(req) {
 }
 
 if (typeof pluginContext !== 'undefined' && pluginContext && typeof pluginContext.setInterval === 'function') {
-  pluginContext.setInterval(function () { tick(); }, TICK_MS);
+  pluginContext.setInterval(function () {
+    try { tick(); } catch (e) { log('tick: ' + (e && e.message ? e.message : e)); }
+  }, TICK_MS);
 }
 
 export { buildInitialConfig, onBeforeCommand, onRequest, tick, mCodes, pinCommand, cleanHost, sanitize, readSaved };

@@ -877,9 +877,11 @@
   /* ---------- actions ---------- */
 
   $('sde-close').addEventListener('click', function () { window.postMessage({ type: 'close-plugin-dialog' }, '*'); });
-  $('sde-on').addEventListener('click', function () { ask({ action: 'on', device: cur }); });
-  $('sde-off').addEventListener('click', function () { ask({ action: 'off', device: cur }); });
-  $('sde-test').addEventListener('click', function () { tested[cur] = true; ask({ action: 'test', device: cur, host: $('sde-host').value }); });
+  // A Shelly answers in a moment: look again right after a click, not only at the next beat.
+  function soon() { [300, 700].forEach(function (ms) { setTimeout(function () { if (document.body.contains(root)) ask({}); }, ms); }); }
+  $('sde-on').addEventListener('click', function () { ask({ action: 'on', device: cur }).then(soon); });
+  $('sde-off').addEventListener('click', function () { ask({ action: 'off', device: cur }).then(soon); });
+  $('sde-test').addEventListener('click', function () { tested[cur] = true; ask({ action: 'test', device: cur, host: $('sde-host').value }).then(soon); });
 
   $('sde-tabs').addEventListener('click', function (ev) {
     var tab = ev.target.closest ? ev.target.closest('.sde-tab') : null;

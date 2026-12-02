@@ -464,7 +464,8 @@ test('polls gently when the window is closed, faster while it is open', () => {
   const h = boot(CFG);
   h.advance(60000 - 500);
   const closed = h.requests.length;
-  assert.ok(closed === 0 || closed === 1, 'one reading waits unanswered: ' + closed);
+  // A reading the host never answers is given up after 8 s and asked again at the idle pace: never faster, and never stuck.
+  assert.ok(closed >= 5 && closed <= 7, 'about one reading per 10 s even when nothing answers: ' + closed);
   const g = boot(CFG);
   let n = 0;
   for (let i = 0; i < 60; i++) { g.advance(500); n += g.answer(false); }
@@ -494,7 +495,7 @@ test('without a switch output the plugin never sends the controller anything', (
   const h = boot(CFG);
   h.state.machineStatus = 'Run'; h.advance(1000);
   h.send('M3'); h.answer(); h.send('M64 P1'); h.send('M5');
-  h.state.machineStatus = 'Idle'; h.advance(20000); h.answer();
+  h.state.machineStatus = 'Idle'; for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
   assert.deepStrictEqual(h.sent, []);
   assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false']);
 });
@@ -1672,6 +1673,424 @@ test('the amps notice is remembered per address, and never decides whether a dev
   assert.strictEqual(old.ask().settings.ackHost, DUST);
   assert.strictEqual(old.ask({}, 'pump').settings.ackHost, PUMP);
   assert.strictEqual(old.ask({}, 'mist').settings.ackHost, '');
+});
+
+/* ---------- found by the bug hunt after 0.7.0 ---------- */
+
+test('a request the host never answers is given up, so the relay can still be switched off', () => {
+  const h = boot(CFG);
+  h.ask({ action: 'on' });                       // goes out, and the host never calls back: no answer, no timeout
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+  h.advance(7000);
+  assert.strictEqual(h.sets().length, 1, 'still waiting inside the 8 seconds');
+  h.advance(5000);
+  assert.strictEqual(h.sets().length, 2, 'given up as "no answer", and tried again');
+  assert.ok(/Can't reach the Shelly/.test(h.ask().relay.error), 'the window says so: ' + h.ask().relay.error);
+  assert.deepStrictEqual(h.notices.map((n) => n.title), ["The dust extractor didn't switch on"]);
+  // the answer that comes after all is ignored: it was already counted as lost
+  const late = h.requests.filter((r) => r.url.indexOf('Switch.Set') >= 0)[0];
+  late.answered = true; late.done({ ok: true, status: 200, body: '{"was_on":false}', error: null });
+  assert.strictEqual(h.ask().relay.output, null, 'a late answer does not overwrite what is known now');
+  // and Off still goes out, which it could not while the relay was stuck as busy
+  h.ask({ action: 'off' }); h.advance(12000);
+  assert.ok(h.sets().some((q) => q === 'id=0&on=false'), 'Off was sent: ' + h.sets().join(' '));
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  assert.strictEqual(h.ask().relay.output, false);
+  assert.strictEqual(h.ask().relay.switching, null);
+  // the same for a reading, a Test and the question what the Shelly is: none hangs for good
+  const g = boot(CFG);
+  g.ask({ action: 'test', host: '10.9.9.9' });
+  assert.strictEqual(g.ask().test.state, 'working');
+  g.advance(9000);
+  assert.strictEqual(g.ask().test.state, 'error');
+  assert.ok(/Can't reach the Shelly at 10\.9\.9\.9/.test(g.ask().test.error));
+});
+
+test('a host whose network call throws, or whose answers are nonsense, never breaks the timer or the window', () => {
+  const h = boot(CFG);
+  const real = h.sb.pluginContext.http.request;
+  h.sb.pluginContext.http.request = () => { throw new Error('no network'); };
+  assert.doesNotThrow(() => h.advance(30000), 'the timer');
+  assert.doesNotThrow(() => h.ask(), 'the status');
+  assert.doesNotThrow(() => h.ask({ action: 'on' }), 'On');
+  assert.doesNotThrow(() => h.ask({ action: 'test', host: '10.0.0.7' }), 'Test');
+  assert.doesNotThrow(() => h.send('M3 S1000'), 'a job line');
+  assert.strictEqual(h.ask().relay.error, 'The Shelly address is not valid.');
+  assert.strictEqual(h.ask().test.state, 'error');
+  // once the network is back it carries on
+  h.sb.pluginContext.http.request = real;
+  h.ask({ action: 'on' }); h.answer();
+  assert.strictEqual(h.ask().relay.output, true);
+  // answers that are not answers at all
+  [null, undefined, 7, 'ok', {}, { ok: true }, { ok: true, status: 200, body: null }, { ok: true, status: 200, body: '[]' }, { ok: true, status: 200, body: '{"output":' }].forEach((res) => {
+    h.advance(12000);
+    const waiting = h.requests.filter((r) => !r.answered);
+    assert.ok(waiting.length >= 1);
+    waiting.forEach((r) => { r.answered = true; assert.doesNotThrow(() => r.done(res), JSON.stringify(res)); });
+    assert.doesNotThrow(() => h.ask());
+  });
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('what a relay carried is forgotten the moment it is switched or lost', () => {
+  const h = metered();
+  h.power[DUST] = { current: 9.6, apower: 2190, temperature: { tC: 60, tF: 140 } }; live(h, 12000);
+  assert.strictEqual(h.ask().load, 'over');
+  // switched off: the old load is gone at once, not at the next reading
+  h.ask({ action: 'off' });
+  h.requests.filter((r) => !r.answered && r.url.indexOf('Switch.Set') >= 0).forEach((r) => { r.answered = true; h.outputs[DUST] = false; r.done({ ok: true, status: 200, body: '{"was_on":true}', error: null }); });
+  let st = h.ask();
+  assert.strictEqual(st.relay.output, false);
+  assert.strictEqual(st.load, null, 'no "over the limit" on a relay that is off');
+  assert.strictEqual(st.relay.amps, null);
+  assert.strictEqual(st.relay.peak, null);
+  // near the limit for 14 s, off, on again: the restart is a new run, its surge is not "15 seconds near the limit"
+  const g = metered();
+  g.power[DUST] = { current: 7 }; live(g, 14000);
+  g.ask({ action: 'off' }); g.answer(); g.ask({ action: 'on' }); g.answer();
+  g.power[DUST] = { current: 30 }; live(g, 3000);
+  g.power[DUST] = { current: 3 }; live(g, 60000);
+  assert.deepStrictEqual(g.notices, [], 'two short spells do not add up to one long one');
+  // a second "on" while it runs (every M3 of a job) is not a new run: the notice is not repeated
+  const k = metered(Object.assign({}, CFG, { offDelaySec: 0 }));
+  k.power[DUST] = { current: 7 }; live(k, 40000);
+  assert.strictEqual(k.notices.length, 1);
+  for (let i = 0; i < 5; i++) { k.send('M3 S1000'); k.answer(); live(k, 30000); }
+  assert.strictEqual(k.notices.length, 1, 'still told once');
+  // a switch that gets no answer: nothing stale is left behind
+  const u = metered();
+  u.power[DUST] = { current: 7, temperature: { tC: 60, tF: 140 } }; live(u, 12000);
+  u.ask({ action: 'off' }); u.fail();
+  st = u.ask();
+  assert.strictEqual(st.relay.reachable, false);
+  assert.deepStrictEqual([st.relay.amps, st.relay.tempC, st.load], [null, null, null]);
+});
+
+test('Test only takes text as a name: an answer from something that is not a Shelly is not shown as one', () => {
+  const h = boot(null);
+  const tryInfo = (info) => { h.info['10.0.0.7'] = info; h.ask({ action: 'test', host: '10.0.0.7' }); h.answer(); return h.ask().test; };
+  let t = tryInfo({ gen: 3, name: 1000000000, id: ['a'], app: { x: 1 }, model: 5, auth_en: 'x' });
+  assert.deepStrictEqual(t.device, { name: 'Shelly', model: '', gen: 3, auth: false, limit: null });
+  t = tryInfo({ gen: 'three', name: null, id: 'shelly1minig3-aabbcc', app: 'Mini1G3', model: 'S3SW-001X8EU', auth_en: true });
+  assert.deepStrictEqual(t.device, { name: 'shelly1minig3-aabbcc', model: 'Mini1G3', gen: null, auth: true, limit: { amps: 8, total: null } });
+  t = tryInfo({ gen: 3, name: 'x'.repeat(500), id: 'y', model: ['S3SW-001X16EU'] });
+  assert.strictEqual(t.device.name.length, 80, 'a very long name is cut');
+  assert.strictEqual(t.device.limit, null, 'a model that is not text gives no limit');
+  // and the same for the Shelly in use
+  const g = boot(CFG);
+  g.info[DUST] = { gen: 3, model: { toString: 1 }, app: 7, id: null, name: [] };
+  g.ask(); g.answer(true); g.answer();
+  assert.deepStrictEqual(g.ask().device, { model: '', app: '', name: '' });
+  assert.strictEqual(g.ask().limit, null);
+});
+
+test('no line is added to a job when the machine state cannot be read', () => {
+  const mist = () => { const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'mist', offMode: 'now', offDelaySec: 0, startWaitSec: 2 }) })); h.advance(500); h.answer(false); return h; };
+  let h = mist();
+  assert.deepStrictEqual(h.send('M7'), ['G4 P2'], 'with a readable state the wait is added as before');
+  [() => { throw new Error('unreadable'); }, () => null, () => undefined, () => 5, () => 'Idle', () => ({}), () => ({ machineStatus: 5 })].forEach((reader, n) => {
+    h = mist();
+    h.sb.pluginContext.getServerState = reader;
+    assert.deepStrictEqual(h.send('M7'), [], 'case ' + n + ': it could be a check-mode run, so nothing is added');
+    assert.deepStrictEqual(h.sets(MIST), ['id=0&on=true'], 'case ' + n + ': the mist is still switched on');
+  });
+  // an empty status (not connected yet) is a state that was read
+  h = mist();
+  h.state.machineStatus = '';
+  assert.deepStrictEqual(h.send('M7'), ['G4 P2']);
+});
+
+/* ---------- gaps the mutation run showed: code no test was looking at ---------- */
+
+test('guard: with no job running nobody is told "Job paused", and a job that could not be paused is not left unnoticed', () => {
+  // no job: silence
+  let h = boot(Object.assign({}, CFG, { guard: true }));
+  h.ask({ action: 'on' }); h.answer();
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, []);
+  assert.deepStrictEqual(h.notices, [], 'nothing was paused, so nothing says so');
+  assert.ok(!h.ask().recent.some((e) => /Job paused/.test(e.why)));
+  // Check mode: the same
+  h = boot(Object.assign({}, CFG, { guard: true }));
+  h.ask({ action: 'on' }); h.answer();
+  h.state.machineStatus = 'Check'; h.state.jobStatus = 'running'; h.advance(500);
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.notices, []);
+  // a job is running, but the controller takes no command: say so, once
+  const broken = [(h2) => { h2.sb.pluginContext.sendCommand = () => { throw new Error('port closed'); }; }, (h2) => { delete h2.sb.pluginContext.sendCommand; }, (h2) => { h2.state.connected = false; }];
+  broken.forEach((breakIt, n) => {
+    h = boot(Object.assign({}, CFG, { guard: true }));
+    job(h); h.advance(500); h.send('M3'); h.answer();
+    for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+    breakIt(h);
+    h.outputs[DUST] = false;
+    for (let i = 0; i < 40; i++) { h.advance(500); h.answer(); }
+    assert.deepStrictEqual(h.sent, [], 'case ' + n);
+    assert.deepStrictEqual(h.notices.map((x) => x.title), ["The dust extractor went off, and the job couldn't be paused"], 'case ' + n);
+    assert.ok(/Pause the job yourself/.test(h.notices[0].message));
+    assert.ok(!h.ask().recent.some((e) => /^Job paused/.test(e.why)), 'it does not claim a pause that did not happen');
+  });
+});
+
+test('guard: a guarded job is read every 2 seconds, an unguarded one every 10', () => {
+  const count = (guard) => { const h = boot(Object.assign({}, CFG, { guard })); job(h); h.advance(500); h.send('M3'); h.answer(); h.advance(6000); h.answer();
+    const before = h.requests.filter((r) => r.url.indexOf('GetStatus') >= 0).length;
+    for (let i = 0; i < 120; i++) { h.advance(500); h.answer(); }
+    return h.requests.filter((r) => r.url.indexOf('GetStatus') >= 0).length - before; };
+  const guarded = count(true), plain = count(false);
+  assert.ok(guarded >= 27 && guarded <= 31, 'about 30 readings a minute: ' + guarded);
+  assert.ok(plain >= 5 && plain <= 7, 'about 6 readings a minute: ' + plain);
+});
+
+test('every request carries a 4-second timeout, and the recent list never passes 8', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  for (let i = 0; i < 30; i++) { h.ask({ action: i % 2 ? 'off' : 'on' }); h.answer(); h.advance(1000); h.answer(); }
+  h.ask({ action: 'test', host: '10.0.0.7' }); h.answer();
+  assert.ok(h.requests.length > 40);
+  h.requests.forEach((r) => assert.strictEqual(r.timeoutMs, 4000, r.url));
+  assert.strictEqual(h.ask().recent.length, 8);
+  assert.strictEqual(h.ask().recent[0].why, 'Switched off by hand', 'newest first');
+});
+
+test('what the window is told after a reading and after a switch: reachable, and unknown when it is not', () => {
+  const h = boot(CFG);
+  h.ask(); h.answer(false);
+  assert.strictEqual(h.ask().relay.reachable, true, 'a reading that came back');
+  h.ask({ action: 'on' }); h.answer();
+  assert.strictEqual(h.ask().relay.reachable, true, 'a switch that was confirmed');
+  assert.strictEqual(h.ask().relay.error, null);
+  h.power[DUST] = { current: 2, apower: 400, temperature: { tC: 40, tF: 104 } };
+  h.info[DUST] = PM_MINI; live(h, 12000);
+  for (let t = 0; t < 30000; t += 500) { h.advance(500); h.fail(); }
+  let st = h.ask();
+  assert.strictEqual(st.relay.output, null, 'a Shelly that cannot be reached is not shown as on, or as off');
+  assert.deepStrictEqual([st.relay.amps, st.relay.watts, st.relay.tempC, st.relay.tempF, st.load], [null, null, null, null, null]);
+  // a switch that gets no answer clears the same things
+  const g = metered();
+  g.power[DUST] = { current: 2, apower: 400, temperature: { tC: 40, tF: 104 } }; live(g, 12000);
+  assert.strictEqual(g.ask().relay.watts, 400);
+  g.ask({ action: 'off' }); g.fail();
+  st = g.ask();
+  assert.deepStrictEqual([st.relay.amps, st.relay.watts, st.relay.tempC, st.relay.tempF, st.load], [null, null, null, null, null]);
+});
+
+test('the load: the peak is the highest reading of this run, and a dip below 80 % starts the 15 seconds again', () => {
+  const h = metered();
+  [3, 6.1, 4.4, 5.9].forEach((a) => { h.power[DUST] = { current: a }; live(h, 12000); });
+  assert.strictEqual(h.ask().relay.peak, 6.1);
+  assert.strictEqual(h.ask().relay.amps, 5.9);
+  // 12 s near, 12 s under, 12 s near: never 15 s in one go
+  const g = metered();
+  [7, 5, 7, 5, 7].forEach((a) => { g.power[DUST] = { current: a }; live(g, 12000); });
+  assert.deepStrictEqual(g.notices, []);
+  g.power[DUST] = { current: 7 }; live(g, 30000);
+  assert.strictEqual(g.notices.length, 1);
+  // lost for a while in the middle: the time before does not count
+  const k = metered();
+  k.power[DUST] = { current: 7 }; live(k, 12000);
+  for (let t = 0; t < 25000; t += 500) { k.advance(500); k.fail(); }
+  k.advance(500); k.answer();
+  assert.deepStrictEqual(k.notices.filter((n) => /limit/.test(n.title)), [], 'back for one reading is not "15 seconds near the limit"');
+});
+
+test('a new address starts from nothing: no state, no timer and no "went off" carried over from the old relay', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true, guard: true }), { outputs: true });
+  job(h); h.advance(500); h.send('M3'); h.answer();
+  h.power[DUST] = { temperature: { tC: 44, tF: 111 } };
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  let st = h.ask();
+  assert.strictEqual(st.relay.output, true);
+  assert.strictEqual(st.watchdog.armed, true);
+  assert.strictEqual(st.relay.tempC, 44);
+  // move to another Shelly, whose relay is off
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { watchdog: true, guard: true, host: '10.0.0.9' }) });
+  st = h.ask();
+  assert.deepStrictEqual([st.relay.output, st.relay.reachable, st.relay.switching, st.relay.error, st.relay.timer, st.relay.tempC, st.relay.amps, st.limit, st.device],
+    [null, null, null, null, null, null, null, null, null]);
+  assert.strictEqual(st.watchdog.armed, false);
+  h.outputs['10.0.0.9'] = false;
+  for (let i = 0; i < 60; i++) { h.advance(500); h.answer(); }
+  st = h.ask();
+  assert.strictEqual(st.relay.output, false);
+  assert.deepStrictEqual(h.sent, [], 'the job is not paused because the new relay happens to be off');
+  assert.deepStrictEqual(h.notices, []);
+  assert.deepStrictEqual(h.sets('10.0.0.9'), [], 'and the new relay is not switched on its own');
+});
+
+test('an answer that belongs to an earlier address or an earlier Test is not taken for the current one', () => {
+  // a switch on its way while the address changes
+  let h = boot(CFG);
+  h.ask({ action: 'on' });
+  const set = h.requests.filter((r) => r.url.indexOf('Switch.Set') >= 0)[0];
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9' }) });
+  set.answered = true; set.done({ ok: true, status: 200, body: '{"was_on":false}', error: null });
+  assert.strictEqual(h.ask().relay.output, null, 'the old relay switched; nothing is known of the new one');
+  // the same with only the channel changed
+  h = boot(CFG);
+  h.ask({ action: 'on' });
+  const set2 = h.requests.filter((r) => r.url.indexOf('Switch.Set') >= 0)[0];
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { channel: 1 }) });
+  set2.answered = true; set2.done({ ok: true, status: 200, body: '{"was_on":false}', error: null });
+  assert.strictEqual(h.ask().relay.output, null);
+  // what the Shelly is, asked at the old address
+  h = boot(CFG);
+  h.ask(); h.answer(true);
+  const info = h.requests.filter((r) => r.url.indexOf('GetDeviceInfo') >= 0)[0];
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9' }) });
+  info.answered = true; info.done({ ok: true, status: 200, body: JSON.stringify(PM_MINI), error: null });
+  assert.strictEqual(h.ask().limit, null, 'the old relay was an 8 A one; that says nothing about the new one');
+  // two Tests: the slow answer to the first does not overwrite the second
+  h = boot(null);
+  h.ask({ action: 'test', host: '10.0.0.1' });
+  const first = h.requests[h.requests.length - 1];
+  h.ask({ action: 'test', host: '10.0.0.2' });
+  const second = h.requests[h.requests.length - 1];
+  second.answered = true; second.done({ ok: true, status: 200, body: JSON.stringify({ id: 'shelly1g3-two', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3', auth_en: false }), error: null });
+  first.answered = true; first.done({ ok: true, status: 200, body: JSON.stringify(PM_MINI), error: null });
+  const t = h.ask().test;
+  assert.strictEqual(t.host, '10.0.0.2');
+  assert.strictEqual(t.device.name, 'shelly1g3-two');
+  assert.deepStrictEqual(t.device.limit, { amps: 16, total: null });
+});
+
+test('the watchdog: a renewal that fails is not counted as a renewal', () => {
+  const h = boot(Object.assign({}, CFG, { watchdog: true }));
+  h.ask({ action: 'on' }); h.answer();
+  for (let i = 0; i < 20; i++) { h.advance(500); h.answer(); }
+  const armedBefore = h.ask().watchdog.renewedSecAgo;
+  // from now on every renewal is refused, readings still work
+  const renewals = () => h.requests.filter((r) => /toggle_after/.test(r.url)).length;
+  const start = renewals();
+  for (let t = 0; t < 120000; t += 500) { h.advance(500);
+    h.requests.filter((r) => !r.answered).forEach((r) => { r.answered = true; if (/toggle_after/.test(r.url)) r.done({ ok: false, status: 500, body: '', error: null }); else r.done({ ok: true, status: 200, body: JSON.stringify({ id: 0, output: true }), error: null }); }); }
+  assert.ok(h.ask().watchdog.renewedSecAgo >= 120 + armedBefore - 5, 'the window does not claim a fresh timer: renewed ' + h.ask().watchdog.renewedSecAgo + ' s ago');
+  assert.ok(renewals() - start >= 8, 'and it keeps trying at every look: ' + (renewals() - start));
+});
+
+test('settings: a failed save is reported and changes nothing; an output is registered again when an address comes back', () => {
+  let h = boot(CFG, { outputs: true });
+  h.ask();
+  h.sb.pluginContext.storage.set = () => { throw new Error('disk full'); };
+  let st = h.ask({ action: 'save', settings: Object.assign({}, CFG, { offDelaySec: 99 }) });
+  assert.strictEqual(st.saveError, "The settings couldn't be saved.");
+  assert.strictEqual(h.ask().settings.offDelaySec, 5, 'the plugin goes on with what it had');
+  h.sb.pluginContext.storage.set = () => false;
+  st = h.ask({ action: 'save', settings: Object.assign({}, CFG, { offDelaySec: 99 }) });
+  assert.strictEqual(st.saveError, "The settings couldn't be saved.");
+  // address taken away, then given back
+  h = boot(CFG, { outputs: true });
+  h.ask();
+  assert.ok(h.outs.dust, 'registered');
+  h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '' }) });
+  assert.ok(!h.outs.dust, 'removed with the address');
+  h.ask({ action: 'save', settings: Object.assign({}, CFG) });
+  assert.ok(h.outs.dust, 'and registered again');
+  assert.strictEqual(h.ask().output.registered, true);
+});
+
+test('settings: every device keeps the way it switches off, the mist and the air assist can have the timer, the pump cannot', () => {
+  const h = boot(null);
+  const all = {};
+  ['dust', 'pump', 'mist', 'air'].forEach((k, i) => { all[k] = Object.assign({}, CFG, { host: '10.0.0.' + (i + 1), watchdog: true, offMode: k === 'dust' || k === 'pump' ? 'now' : 'rest', trigger: 'spindle' }); });
+  h.ask({ action: 'save', settings: all });
+  assert.deepStrictEqual(['dust', 'pump', 'mist', 'air'].map((k) => h.stored.devices[k].offMode), ['now', 'now', 'rest', 'rest'], 'the opposite of each default is kept');
+  assert.deepStrictEqual(['dust', 'pump', 'mist', 'air'].map((k) => h.stored.devices[k].watchdog), [true, false, true, true]);
+  assert.deepStrictEqual(['dust', 'pump', 'mist', 'air'].map((k) => h.ask({}, k).canTimer), [true, false, true, true]);
+  assert.deepStrictEqual(['dust', 'pump', 'mist', 'air'].map((k) => h.ask({}, k).canWait), [false, false, true, false]);
+});
+
+test('the start wait belongs to the coolant codes only: a mist tab set to follow the spindle or the job adds nothing', () => {
+  ['spindle', 'job', 'laser'].forEach((trigger) => {
+    const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger, offMode: 'now', offDelaySec: 0, startWaitSec: 5 }) }));
+    h.advance(500); h.answer(false);
+    ['M3 S1000', 'M7', 'M8', 'M4'].forEach((line) => assert.deepStrictEqual(h.send(line, trigger === 'laser' ? { laserMode: true } : {}), [], trigger + ': ' + line));
+  });
+  const h = boot(FOUR({ mist: Object.assign({}, CFG, { host: MIST, trigger: 'flood', offMode: 'now', offDelaySec: 0, startWaitSec: 5 }) }));
+  h.advance(500); h.answer(false);
+  assert.deepStrictEqual(h.send('M8'), ['G4 P5'], 'flood coolant is a coolant code');
+});
+
+test('a second stop code while the first is still counting down does not start the countdown again', () => {
+  const h = boot(Object.assign({}, CFG, { offMode: 'now', offDelaySec: 10 }));
+  h.send('M3'); h.answer();
+  h.send('M5');
+  for (let t = 0; t < 8000; t += 500) { h.advance(500); h.answer(); h.send('M5'); }
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'not yet');
+  for (let t = 0; t < 3000; t += 500) { h.advance(500); h.answer(); h.send('M5'); }
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], '10 seconds after the first M5, however many follow');
+});
+
+test('On and Off for a tab without an address do nothing at all', () => {
+  const h = boot(CFG);
+  ['on', 'off'].forEach((action) => h.ask({ action }, 'mist'));
+  h.advance(5000);
+  assert.deepStrictEqual(h.ask({}, 'mist').recent, []);
+  assert.strictEqual(h.ask({}, 'mist').relay.switching, null);
+  assert.ok(h.requests.every((r) => r.url.indexOf('192.168.1.50') > 0), 'only the dust extractor was ever talked to');
+  // and for a device that does not exist
+  assert.doesNotThrow(() => h.call('onRequest', { action: 'on', device: 'toaster' }));
+  assert.deepStrictEqual(h.sets(), []);
+});
+
+test('two requests left hanging at once are both given up', () => {
+  const h = boot(BOTH);
+  h.ask({ action: 'on' }, 'dust'); h.ask({ action: 'on' }, 'pump');
+  assert.strictEqual(h.sets().length, 2);
+  h.advance(12000);
+  assert.strictEqual(h.sets(DUST).length, 2, 'the dust extractor is tried again');
+  assert.strictEqual(h.sets(PUMP).length, 2, 'and so is the pump');
+});
+
+test('a switch-on that is given up puts ncSender\'s own switch back to off', () => {
+  const h = boot(CFG, { outputs: true });
+  h.ask();
+  assert.strictEqual(h.flip('dust', true), true);
+  for (let i = 0; i < 80; i++) { h.advance(1000); h.fail(); }
+  assert.strictEqual(h.ask().relay.switching, null, 'given up');
+  assert.strictEqual(h.outs.dust.on, false, 'the switch does not go on saying "on" for a device that never started');
+  assert.ok(h.outCalls.indexOf('dust=false') >= 0);
+});
+
+test('guard: after it was got running again, a second stop pauses the job a second time', () => {
+  const h = boot(Object.assign({}, CFG, { guard: true }));
+  job(h); h.advance(500); h.send('M3'); h.answer();
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 10; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, ['!']);
+  // switched on again at the wall, job resumed
+  h.outputs[DUST] = true; job(h);
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, ['!'], 'coming back is not a fault');
+  h.outputs[DUST] = false;
+  for (let i = 0; i < 30; i++) { h.advance(500); h.answer(); }
+  assert.deepStrictEqual(h.sent, ['!', '!'], 'and going off again pauses again');
+  assert.strictEqual(h.notices.filter((n) => n.title === 'Job paused: the dust extractor went off').length, 2);
+});
+
+test('over the limit, a dip, over again: the 15 seconds start again for "over" too', () => {
+  const h = metered();
+  [9.5, 3, 9.5, 3, 9.5].forEach((a) => { h.power[DUST] = { current: a }; live(h, 12000); });
+  assert.deepStrictEqual(h.notices, []);
+  h.power[DUST] = { current: 9.5 }; live(h, 30000);
+  assert.deepStrictEqual(titles(h), ['The dust extractor draws more than its relay can switch']);
+});
+
+test('defaults: a new tab switches automatically and tells of failures; a Test answer for another address is ignored while the newer one is still out', () => {
+  const h = boot(null);
+  ['dust', 'mist', 'air'].forEach((k) => assert.strictEqual(h.ask({}, k).settings.enabled, true, k));
+  assert.strictEqual(h.ask({}, 'pump').settings.enabled, false, 'the pump is by hand only');
+  ['dust', 'pump', 'mist', 'air'].forEach((k) => { const c = h.ask({}, k).settings; assert.deepStrictEqual([c.notify, c.watchdog, c.guard, c.needed, c.host], [true, false, false, 'no', ''], k); });
+  // settings saved without "notify" (before it existed) keep telling
+  const old = Object.assign({}, CFG); delete old.notify;
+  assert.strictEqual(boot(old).ask().settings.notify, true);
+  h.ask({ action: 'test', host: '10.0.0.1' }); const first = h.requests[h.requests.length - 1];
+  h.ask({ action: 'test', host: '10.0.0.2' });
+  first.answered = true; first.done({ ok: true, status: 200, body: JSON.stringify(PM_MINI), error: null });
+  const t = h.ask().test;
+  assert.deepStrictEqual([t.state, t.host, t.device], ['working', '10.0.0.2', null]);
 });
 
 /* The window (config.html). It is only checked here as text; how it looks is checked in a browser. */
