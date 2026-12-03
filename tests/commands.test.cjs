@@ -1456,6 +1456,94 @@ test('relay limits come from the model number, and a model not known here claims
   [null, undefined, 'S3SW-001X16EU', 7, {}].forEach((info) => assert.strictEqual(lim(info), null));
 });
 
+// What a screen in the shop gets when it asks for the meter.
+const meterOf = (h, extra) => JSON.parse(vm.runInContext('JSON.stringify(onRequest(' + JSON.stringify(Object.assign({ action: 'meter' }, extra || {})) + '))', h.sb));
+
+test('meter: one flat line per device that has an address, in the window order, and nothing else', () => {
+  const h = boot(BOTH);
+  let m = meterOf(h);
+  assert.deepStrictEqual(Object.keys(m), ['meter', 'devices']);
+  assert.strictEqual(m.meter, 1);
+  assert.deepStrictEqual(m.devices.map((d) => d.key), ['dust', 'pump'], 'mist and air have no address');
+  // not asked yet: nothing is known, nothing is made up
+  m.devices.forEach((d) => assert.deepStrictEqual(d, { key: d.key, on: null, reach: null, busy: false, amps: null, watts: null, limit: null, load: null }));
+  h.answer();
+  m = meterOf(h);
+  assert.deepStrictEqual(m.devices.map((d) => [d.key, d.on, d.reach]), [['dust', false, true], ['pump', false, true]]);
+  // flat: a small board reads it without a JSON library
+  m.devices.forEach((d) => Object.keys(d).forEach((k) => assert.ok(d[k] === null || typeof d[k] !== 'object', k + ' is not flat')));
+  assert.deepStrictEqual(h.sets(), [], 'asking switches nothing');
+  assert.deepStrictEqual(h.sent, []);
+  assert.deepStrictEqual(h.notices, []);
+  // nothing set up: an empty list
+  assert.deepStrictEqual(meterOf(boot(null)), { meter: 1, devices: [] });
+});
+
+test('meter: the amps, the limit and the load of a metering relay, and none of it once it is off', () => {
+  const h = metered();
+  h.power[DUST] = { current: 6.84, apower: 1571.26 };
+  live(h, 3000);
+  let d = meterOf(h).devices[0];
+  assert.deepStrictEqual(d, { key: 'dust', on: true, reach: true, busy: false, amps: 6.8, watts: 1571.3, limit: 8, load: 'near' });
+  // the same figures the window shows
+  const st = h.ask();
+  assert.strictEqual(st.relay.amps, 6.84);
+  assert.strictEqual(st.load, 'near');
+  h.power[DUST] = { current: 9.6, apower: 2200 };
+  live(h, 3000);
+  assert.strictEqual(meterOf(h).devices[0].load, 'over');
+  h.ask({ action: 'off' }); h.answer();
+  d = meterOf(h).devices[0];
+  assert.strictEqual(d.busy, false);
+  assert.strictEqual(d.on, false);
+  assert.strictEqual(d.amps, null);
+  assert.strictEqual(d.load, null);
+  assert.strictEqual(d.limit, 8, 'the limit is the relay, it stays known');
+});
+
+test('meter: a Shelly that does not answer is out of reach, with no state and no figures', () => {
+  const h = metered();
+  h.power[DUST] = { current: 5, apower: 1150 };
+  live(h, 3000);
+  assert.strictEqual(meterOf(h).devices[0].amps, 5);
+  for (let i = 0; i < 6; i++) { h.advance(2500); h.fail(); }
+  const d = meterOf(h).devices[0];
+  assert.deepStrictEqual([d.on, d.reach, d.amps, d.watts, d.load], [null, false, null, null, null]);
+  // a password, or an error page: it answers, so it is in reach, but no state is claimed
+  const h2 = boot(CFG);
+  meterOf(h2); h2.fail({ ok: false, status: 401, body: '', error: null });
+  const d2 = meterOf(h2).devices[0];
+  assert.strictEqual(d2.reach, true);
+  assert.notStrictEqual(d2.on, true);
+});
+
+test('meter: a switch on its way shows as busy, and asking keeps the readings coming every 2 seconds', () => {
+  const h = boot(CFG);
+  h.ask({ action: 'on' });
+  assert.strictEqual(meterOf(h).devices[0].busy, true);
+  h.answer();
+  live(h, 1000);
+  assert.strictEqual(meterOf(h).devices[0].busy, false);
+  assert.strictEqual(meterOf(h).devices[0].on, true);
+  // a screen asking every 2 s for a minute: the Shelly is read about every 2 s, never more
+  const before = h.requests.filter((r) => /GetStatus/.test(r.url)).length;
+  for (let t = 0; t < 60000; t += 2000) { meterOf(h); h.answer(); h.advance(2000); }
+  const reads = h.requests.filter((r) => /GetStatus/.test(r.url)).length - before;
+  assert.ok(reads >= 25 && reads <= 32, 'reads in a minute: ' + reads);
+  assert.deepStrictEqual(h.sets().length, 1, 'only the one switch-on by hand');
+});
+
+test('meter: odd numbers from a Shelly never reach the screen as numbers', () => {
+  [{ current: 'x', apower: null }, { current: NaN }, { current: {} }, { current: [3] }, { current: true }].forEach((power) => {
+    const h = metered();
+    h.power[DUST] = power;
+    live(h, 3000);
+    const d = meterOf(h).devices[0];
+    assert.strictEqual(d.amps, null, JSON.stringify(power));
+    assert.ok(d.watts === null || typeof d.watts === 'number');
+  });
+});
+
 // Every Shelly smart plug with a relay, with the switching current from Shelly's own page for it.
 const PLUGS = [
   ['SNPL-00112EU', 12, 'PlusPlugS'], ['SNPL-10112EU', 12, 'PlusPlugS'], ['SNPL-00112UK', 13, 'PlusPlugUK'],

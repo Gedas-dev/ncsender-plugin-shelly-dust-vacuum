@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.7.2** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.7.3** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
@@ -107,6 +107,10 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
 - Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
 - Authentication must be off on the Shelly (it is off out of the box).
 - The laser as a trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 and choose **Flood coolant**.
+- **Shop screen:** the CoreS3 Lite screen of the [Vacuum Gauge](https://github.com/Gedas-dev/ncsender-plugin-vacuum-gauge) (display 1.12 or newer, with the ncSender address set on its flasher page) shows the dust extractor and the vacuum pump in a strip at the bottom, with the amps when the Shelly measures them. It only shows them; it never switches anything.
+
+  ![The CoreS3 Lite screen: the vacuum pump starts and the vacuum rises, then the dust extractor starts and its amps climb to 7.2 A of an 8 A relay, turning orange](docs/shop-screen.gif)
+
 - In a macro, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
 - The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the job pause and the load warnings of a metering relay have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 

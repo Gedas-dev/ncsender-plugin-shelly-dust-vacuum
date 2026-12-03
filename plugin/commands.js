@@ -1162,6 +1162,34 @@ function status(saveError) {
   return out;
 }
 
+/**
+ * A short reading for a screen in the shop (the Vacuum Gauge's CoreS3 display):
+ * each device that has an address, in the window's order, and what it does now.
+ * Flat on purpose, so a small board can read it without a JSON library.
+ * amps, watts and limit are null when the relay doesn't say or isn't known.
+ */
+function meterNumber(v) { return typeof v === 'number' && isFinite(v) ? Math.round(v * 10) / 10 : null; }
+
+function meter() {
+  var list = [];
+  for (var i = 0; i < devices.length; i++) {
+    var d = devices[i];
+    if (!d.cfg.host) continue;
+    var r = d.relay;
+    list.push({
+      key: d.key,
+      on: r.output === true ? true : (r.output === false ? false : null),
+      reach: r.reachable === true ? true : (r.reachable === false ? false : null),
+      busy: r.target !== null,
+      amps: meterNumber(r.amps),
+      watts: meterNumber(r.watts),
+      limit: r.limit && typeof r.limit.amps === 'number' ? r.limit.amps : null,
+      load: r.load === 'near' || r.load === 'over' || r.load === 'ok' ? r.load : null
+    });
+  }
+  return { meter: 1, devices: list };
+}
+
 function onRequest(req) {
   if (!hasHttp()) return { unsupported: true };
   load();
@@ -1179,6 +1207,7 @@ function onRequest(req) {
       break;
   }
   for (var i = 0; i < devices.length; i++) poll(devices[i], Date.now());
+  if (req && req.action === 'meter') return meter();
   return status(saveError);
 }
 
