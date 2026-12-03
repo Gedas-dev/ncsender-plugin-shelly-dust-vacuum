@@ -107,7 +107,7 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
 - Needs ncSender 2.0.225 or newer; 2.0.246 (Pro 2.0.347) for the switch without a controller output.
 - Authentication must be off on the Shelly (it is off out of the box).
 - The laser as a trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 and choose **Flood coolant**.
-- **Shop screen:** the CoreS3 Lite screen of the [Vacuum Gauge](https://github.com/Gedas-dev/ncsender-plugin-vacuum-gauge) (display 1.12 or newer, with the ncSender address set on its flasher page) shows the dust extractor and the vacuum pump in a strip at the bottom, with the amps when the Shelly measures them. It only shows them; it never switches anything.
+- **Shop screen:** the CoreS3 Lite screen of the [Vacuum Gauge](https://github.com/Gedas-dev/ncsender-plugin-vacuum-gauge) (display 1.12 or newer) shows the dust extractor and the vacuum pump in a strip at the bottom, with the amps when the Shelly measures them. It only shows them; it never switches anything. To set it up, flash the screen from the [web flasher](https://gedas-dev.github.io/ncsender-plugin-vacuum-gauge/flasher/) and type the ncSender computer's IP address in **ncSender computer address**: for `http://192.168.1.20:8090` type `192.168.1.20`. The flasher's *Good to know* section has the full steps.
 
   ![The CoreS3 Lite screen: the vacuum pump starts and the vacuum rises, then the dust extractor starts and its amps climb to 7.2 A of an 8 A relay, turning orange](docs/shop-screen.gif)
 
