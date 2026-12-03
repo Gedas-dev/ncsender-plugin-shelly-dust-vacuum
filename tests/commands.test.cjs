@@ -1451,9 +1451,100 @@ test('relay limits come from the model number, and a model not known here claims
   assert.deepStrictEqual(lim({ model: '', id: 'ogemray25arelaypbs-a1b2c3' }), { amps: 25, total: null });
   assert.deepStrictEqual(lim({ model: 'whatever', app: 'Ogemray25A' }), { amps: 25, total: null });
   // anything else: no number is made up
-  ['S3PL-00112EU', 'SPSW-201XE16EU', 'SNSW-002P15UL', 'S3SW-001X99EU', 'XS3SW-001X16EU', 'S3SW-001X16EUX', 'S3SW-003P16EU', '', 'SHSW-1']
+  ['S3PL-00112UK', 'SPSW-201XE16EU', 'SNSW-002P15UL', 'S3SW-001X99EU', 'XS3SW-001X16EU', 'S3SW-001X16EUX', 'S3SW-003P16EU', '', 'SHSW-1']
     .forEach((model) => assert.strictEqual(lim({ model }), null, model));
   [null, undefined, 'S3SW-001X16EU', 7, {}].forEach((info) => assert.strictEqual(lim(info), null));
+});
+
+// Every Shelly smart plug with a relay, with the switching current from Shelly's own page for it.
+const PLUGS = [
+  ['SNPL-00112EU', 12, 'PlusPlugS'], ['SNPL-10112EU', 12, 'PlusPlugS'], ['SNPL-00112UK', 13, 'PlusPlugUK'],
+  ['SNPL-00110IT', 10, 'PlusPlugIT'], ['SNPL-00116US', 15, 'PlusPlugUS'],
+  ['S3PL-00112EU', 12, 'PlugSG3'], ['S3PL-10112EU', 12, 'AZPlug'], ['S3PL-20112EU', 12, 'OutdoorSG3'],
+  ['S3PL-30110EU', 13, 'PlugMG3'], ['S4PL-00116US', 15, 'PlugUSG4']
+];
+const UK_PLUG = { name: null, id: 'shellyplusplugukg-aabbcc', model: 'SNPL-00112UK', gen: 2, app: 'PlusPlugUK', auth_en: false };
+
+test('smart plugs: each listed model has its own limit, and the model number is never trusted for it', () => {
+  const h = boot(CFG);
+  const lim = (info) => JSON.parse(JSON.stringify(h.call('relayLimit', info)));
+  PLUGS.forEach(([model, amps]) => {
+    assert.deepStrictEqual(lim({ model }), { amps, total: null }, model);
+    assert.deepStrictEqual(lim({ model: model.toLowerCase() }), { amps, total: null }, model + ' in small letters');
+  });
+  // the list in the code is exactly this one: a model added there needs its figure checked and written here
+  const table = JSON.parse(JSON.stringify(h.sb.PLUG_AMPS));
+  const want = {}; PLUGS.forEach(([model, amps]) => { want[model] = amps; });
+  assert.deepStrictEqual(table, want);
+  // the digits in a plug's model are not its amps: the UK plug says 12 and switches 13, the Plug M says 10 and switches 13
+  assert.strictEqual(lim({ model: 'SNPL-00112UK' }).amps, 13);
+  assert.strictEqual(lim({ model: 'S3PL-30110EU' }).amps, 13);
+  // a plug that is not listed claims nothing, however much it looks like one that is
+  ['S3PL-00112UK', 'S4PL-00116EU', 'S4PL-00112EU', 'SNPL-00116EU', 'SNPL-00112', 'SNPL-00112EUX', 'XSNPL-00112EU', ' SNPL-00112EU',
+    'S4PL-00416EU', 'S4PL-10416EU',          // the four-socket power strip: its limit per socket is not known here
+    'S3PL-30116EU',                          // the Plug PM Gen3 only measures
+    'SHPLG-S', 'SHPLG-1', 'SHPLG-U1',        // first-generation plugs speak another language
+    'constructor', 'CONSTRUCTOR', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'
+  ].forEach((model) => assert.strictEqual(lim({ model }), null, model));
+  // a model that is not text
+  [12, ['SNPL-00112UK'], { toString: () => 'SNPL-00112UK' }, true, null].forEach((model) => assert.strictEqual(lim({ model }), null));
+});
+
+test('a smart plug in use: its limit shows, and its load is judged against it', () => {
+  const h = boot(CFG);
+  h.info[DUST] = UK_PLUG;
+  h.ask({ action: 'on' }); h.answer();
+  live(h, 3000);
+  let st = h.ask();
+  assert.deepStrictEqual(st.limit, { amps: 13, total: null });
+  assert.deepStrictEqual(st.device, { model: 'SNPL-00112UK', app: 'PlusPlugUK', name: '' });
+  h.power[DUST] = { current: 10.3, apower: 2370 };       // 13 A plug: 80 % is 10.4 A
+  live(h, 120000);
+  assert.deepStrictEqual(h.notices, [], 'just under four fifths is not close');
+  assert.strictEqual(h.ask().load, 'ok');
+  h.power[DUST] = { current: 10.5, apower: 2415 };
+  live(h, 60000);
+  assert.deepStrictEqual(titles(h), ["The dust extractor is close to its relay's limit"]);
+  assert.deepStrictEqual(Object.assign({}, h.notices[0].details), { Drawing: '10.5 A', 'Relay limit': '13 A', Shelly: DUST });
+  h.power[DUST] = { current: 13.4, apower: 3080 };
+  live(h, 60000);
+  assert.deepStrictEqual(titles(h), ["The dust extractor is close to its relay's limit", 'The dust extractor draws more than its relay can switch']);
+  assert.strictEqual(h.ask().load, 'over');
+  // told, never switched: only the one switch-on by hand was ever sent
+  assert.deepStrictEqual(h.sets().filter((q) => /on=false/.test(q)), []);
+  assert.deepStrictEqual(h.sent, []);
+});
+
+test('Test on a plug tells its limit, and on a plug that only measures says it cannot switch', () => {
+  const h = boot(null);
+  const tryInfo = (info) => { h.info['10.0.0.7'] = info; h.ask({ action: 'test', host: '10.0.0.7' }); h.answer(); return h.ask().test; };
+  PLUGS.forEach(([model, amps, app]) => {
+    const t = tryInfo({ id: 'shelly-' + model.toLowerCase(), model, gen: model[1] === 'N' ? 2 : Number(model[1]), app, auth_en: false });
+    assert.strictEqual(t.state, 'ok', model);
+    assert.deepStrictEqual(t.device.limit, { amps, total: null }, model);
+  });
+  ['S3PL-30116EU', 's3pl-30116eu'].forEach((model) => {
+    const t = tryInfo({ id: 'shellyplugpmg3-aabbcc', model, gen: 3, app: 'PlugPMG3', auth_en: false });
+    assert.strictEqual(t.state, 'error');
+    assert.strictEqual(t.error, "This is a Shelly Plug PM Gen3. It only measures: it has no relay, so it can't switch a machine.");
+    assert.strictEqual(t.device, null);
+  });
+  // an odd model is still only an unknown Shelly, never "only measures"
+  ['constructor', '__proto__', 'toString', 7, null, ['S3PL-30116EU']].forEach((model) => {
+    const t = tryInfo({ id: 'x', model, gen: 3, app: 'X', auth_en: false });
+    assert.strictEqual(t.state, 'ok');
+    assert.strictEqual(t.device.limit, null);
+  });
+  assert.deepStrictEqual(h.sets(), [], 'Test never switches');
+  assert.deepStrictEqual(h.notices, []);
+});
+
+test('the general amps hint names the range the listed plugs really cover', () => {
+  const h = boot(CFG);
+  const all = Object.keys(h.sb.PLUG_AMPS).map((k) => h.sb.PLUG_AMPS[k]);
+  const words = 'a smart plug ' + Math.min.apply(null, all) + ' to ' + Math.max.apply(null, all) + ' A';
+  assert.strictEqual(words, 'a smart plug 10 to 15 A');
+  assert.ok(WINDOW_SCRIPT.indexOf('A Shelly 1 switches up to 16 A, a Mini 8 A, ' + words + '.') >= 0, 'the window says: ' + words);
 });
 
 test('each Shelly is asked once what it is, and again only at a new address', () => {
@@ -1581,9 +1672,9 @@ test('no figure, no claim: a relay that does not measure, and a model not known 
   assert.strictEqual(st.relay.watts, 5000);
   assert.strictEqual(st.load, null);
   assert.deepStrictEqual(h.notices, []);
-  // a plug whose limit is not known here: the amps are shown, no warning is invented
+  // a power strip whose limit per socket is not known here: the amps are shown, no warning is invented
   h = boot(CFG);
-  h.info[DUST] = { id: 'shellyplugsg3-aabbcc', model: 'S3PL-00112EU', gen: 3, app: 'PlugSG3', auth_en: false };
+  h.info[DUST] = { id: 'shellypstripg4-aabbcc', model: 'S4PL-00416EU', gen: 4, app: 'PowerStripG4', auth_en: false };
   h.power[DUST] = { current: 40 };
   h.ask({ action: 'on' }); h.answer(); live(h, 120000);
   st = h.ask();

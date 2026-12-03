@@ -828,7 +828,7 @@
     var msg;
     if (found.known && found.limit) msg = '<b>This Shelly switches up to ' + esc(limitWords(found.limit)) + '.</b> Your machine must draw less. Check the amps on its rating plate.';
     else if (found.known) msg = "<b>Check the amps.</b> The plugin doesn't know this model's limit: read it from the label. Your machine must draw less.";
-    else msg = '<b>Check the amps.</b> A Shelly 1 switches up to 16 A, a Mini 8 A. Your machine must draw less, and on 120 V it draws about twice what it does on 230 V.';
+    else msg = '<b>Check the amps.</b> A Shelly 1 switches up to 16 A, a Mini 8 A, a smart plug 10 to 15 A. Your machine must draw less, and on 120 V it draws about twice what it does on 230 V.';
     html($('sde-limit'), msg);
   }
 

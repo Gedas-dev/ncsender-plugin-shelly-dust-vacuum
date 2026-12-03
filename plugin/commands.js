@@ -687,10 +687,36 @@ function believedOn(d) { return d.relay.target === true || (d.relay.target === n
  * S3SW-001X16EU is a one-channel 16 A relay, S3SW-001P8EU an 8 A one with metering,
  * SNSW-001X15UL the 15 A version for North America. A two-channel 16 A model carries
  * 16 A in total and 10 A on each channel. The Ogemray 25A is a 25 A relay with Shelly inside.
+ *
+ * A smart plug's model number does not give its amps (the UK plug ends in 12UK and switches
+ * 13 A, the Plug M Gen3 in 10EU and switches 13 A), so each plug is listed with the figure
+ * from Shelly's own page for it. A plug that is not listed claims nothing.
  */
+var PLUG_AMPS = {
+  'SNPL-00112EU': 12, // Plus Plug S (Europe)
+  'SNPL-10112EU': 12, // Plus Plug S V2 (Europe)
+  'SNPL-00112UK': 13, // Plus Plug UK
+  'SNPL-00110IT': 10, // Plus Plug IT (Italy)
+  'SNPL-00116US': 15, // Plus Plug US
+  'S3PL-00112EU': 12, // Plug S Gen3 (Europe)
+  'S3PL-10112EU': 12, // AZ Plug (Europe)
+  'S3PL-20112EU': 12, // Outdoor Plug S Gen3 (Europe)
+  'S3PL-30110EU': 13, // Plug M Gen3 (Europe)
+  'S4PL-00116US': 15  // Plug US Gen4
+};
+
+/** Shellys that only measure. They have no relay, so they can't switch a machine. */
+var METER_ONLY = {
+  'S3PL-30116EU': 'Shelly Plug PM Gen3'
+};
+
+function listed(table, model) { return Object.prototype.hasOwnProperty.call(table, model) ? table[model] : null; }
+
 function relayLimit(info) {
   if (!info || typeof info !== 'object') return null;
   var model = str(info.model).toUpperCase();
+  var plug = listed(PLUG_AMPS, model);
+  if (plug) return { amps: plug, total: null };
   var m = /^S[N34]SW-[01]0([12])([XP])(8|15|16)(EU|UL)$/.exec(model);
   if (m) {
     if (m[1] === '2') return m[3] === '16' ? { amps: 10, total: 16 } : null;
@@ -1011,6 +1037,8 @@ function testDevice(d, rawHost) {
     var problem = problemOf(res, name, 'gen');
     if (problem) { d.test = { state: 'error', host: name, error: problem, device: null }; return; }
     var info = parseJson(res.body);
+    var meter = listed(METER_ONLY, str(info.model).toUpperCase());
+    if (meter) { d.test = { state: 'error', host: name, error: 'This is a ' + meter + ". It only measures: it has no relay, so it can't switch a machine.", device: null }; return; }
     d.test = {
       state: 'ok', host: name, error: null,
       device: {

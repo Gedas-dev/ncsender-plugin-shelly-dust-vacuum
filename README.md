@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.7.1** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.7.2** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
@@ -19,7 +19,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
 > [!WARNING]
-> **Check the amps before you wire anything.** A Shelly 1 or 1PM switches up to **16 A**, a Mini **8 A**, a 2PM **10 A per channel**, the Ogemray Smart Relay 25A **25 A**, whatever your mains voltage ([all models](#shelly-relays-and-their-limits)). Read the amps on your machine's rating plate, or divide its watts by your mains voltage:
+> **Check the amps before you wire anything.** A Shelly 1 or 1PM switches up to **16 A**, a Mini **8 A**, a 2PM **10 A per channel**, the Ogemray Smart Relay 25A **25 A**, a smart plug **10 to 15 A**, whatever your mains voltage ([all models](#shelly-relays-and-plugs-and-their-limits)). Read the amps on your machine's rating plate, or divide its watts by your mains voltage:
 >
 > | Machine | 230 V (Europe, most of the world) | 120 V (USA, Canada) |
 > |---|---|---|
@@ -68,7 +68,7 @@ The Ogemray Smart Relay 25A has its own terminals. Here it is on a 120 V circuit
 
 ![Wiring an Ogemray Smart Relay 25A on a 120 V circuit in USA and Canada cable colours, with the terminals where they are on the device: white neutral to N, black hot to L, L1 as the switched hot to the load, the load's neutral joined to the supply neutral, green or bare ground straight to the load. COM and S1 are not used.](docs/wiring-ogemray.png)
 
-#### Shelly relays and their limits
+#### Shelly relays and plugs, and their limits
 
 | Shelly | Switches up to, on mains | On DC, up to 30 V |
 |---|---|---|
@@ -77,11 +77,26 @@ The Ogemray Smart Relay 25A has its own terminals. Here it is on a 120 V circuit
 | 1 Mini Gen3, 1 Mini Gen4 | 8 A | 5 A |
 | 1PM Mini Gen3, 1PM Mini Gen4 | 8 A | mains only |
 | 2PM Gen3 | 10 A per channel, 16 A in total | 10 A |
-| Plug S Gen3 | 12 A (2500 W) | mains only |
-| Plug M Gen3 | 13 A (3000 W) | mains only |
 | [Ogemray Smart Relay 25A](https://us.shelly.com/products/ogemray-25a-smart-relay) | 25 A (6000 W at 240 V) | mains only |
 
 The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly": Shelly's chip and software inside, so the plugin talks to it like any other Shelly. It has not been run with the plugin yet. It has its own [wiring picture](#wiring) above, and Shelly asks for an RC snubber on motors: follow its own manual.
+
+**Smart plugs: nothing to wire.** The machine plugs into the Shelly, and the Shelly into the wall. Every plug below also measures the amps, so the plugin shows the load and warns when it stays close to the limit.
+
+| Where | Shelly plug | Switches up to |
+|---|---|---|
+| UK | Plus Plug UK | 13 A |
+| USA, Canada | Plug US Gen4, Plus Plug US | 15 A (1800 W at 120 V) |
+| Europe | Plug S Gen3, Outdoor Plug S Gen3, AZ Plug, Plus Plug S | 12 A (2500 W) |
+| Europe | Plug M Gen3 | 13 A (3000 W) |
+| Italy | Plus Plug IT | 10 A |
+
+![The dust extractor on a Shelly Plus Plug UK: the window shows that it switches up to 13 A, and the load meter goes from 6.2 A to 10.8 A, close to the limit. Then a Shelly Plug US Gen4 is tested and shows 15 A, and a Plug PM Gen3 is tested and the window says it only measures and can't switch a machine](docs/plugs.gif)
+
+- Shelly gives the watts for heaters and lamps only. A motor draws several times its running amps while it starts, so keep the machine well under the limit. On 120 V, a 1500 W extractor already takes 12.5 A of a 15 A plug.
+- The **Plug PM Gen3** only measures. It has no relay and can't switch a machine.
+- The first Shelly Plug, Plug S and Plug US (no "Plus" or "Gen" in the name) and the Z-Wave "Wave" plugs don't work with this plugin.
+- No plug has been run with the plugin yet.
 
 These are Shelly's own figures. **Do your own research before you buy or wire anything:** check the label and data sheet of your exact device against your machine's rating plate.
 
