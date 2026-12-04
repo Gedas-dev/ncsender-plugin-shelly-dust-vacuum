@@ -2,9 +2,9 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.9.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.10.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
-An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
+An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. A low-voltage mist pump or air valve can run on Francis's [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead. No cloud, no Home Assistant. Set up only the ones you have.
 
 ![The plugin window, floating over ncSender, going through its four tabs: the dust extractor pulling chips up the hose, the vacuum table pulling the sheet down, the mist nozzle spraying the cutter and the laser cutting with its air assist. The settings, safety options and main-screen switch of each device are beside its picture, with the status line and a big Close at the top and Save at the bottom right.](docs/window.gif)
 
@@ -14,7 +14,8 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Air assist:** on while the laser runs, or on M8 from your laser program.
 - **A switch on ncSender's main screen** for each. It shows the Shelly's real state.
 - **Amps check:** the window shows what your relay can switch, and on a metering relay the live current against that limit.
-- **Low-voltage devices** (up to 24 V), such as an air valve or a small pump, can run through the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly.
+- **Wireless I/O board for mist and air:** a low-voltage mist pump or air valve (5, 12 or 24 V, about 0.8 A) can run on an output of the ncWirelessIO board instead of a Shelly, with the same automatic switching. The dust extractor and the vacuum pump always use a Shelly.
+- **Update from the window:** when a new version is out, the plugin window says so and **Update now** installs it. Your settings are kept.
 
 ![The two switches on ncSender's main screen, off before the cut and on while cutting (illustration)](docs/main-screen-switches.png)
 
@@ -46,6 +47,25 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - **Setup steps:** a device that has no Shelly yet shows Find, Test and Save in order.
 - **Status line:** next to the name at the top, one line says whether everything is fine or what needs attention first (a Shelly that can't be reached, a fault, a load close to or over the limit, a firmware update). Click it to go there.
 - **Close** is a big button at the top right, the same in every one of these plugins.
+
+#### Wireless I/O board for mist coolant and air assist
+
+![The air assist tab: Connected to is switched from Shelly relay to Wireless I/O, OUT3 is picked and the window says the board is linked. Save asks once to confirm it is a low-voltage device, then On switches OUT3 and the state card says Running. The Devices page shows the output instead of a Shelly.](docs/wireless-io.gif)
+
+- On the **Mist coolant** or **Air assist** tab, set **Connected to** to **Wireless I/O**, pick the output (OUT1 to OUT4) and **Save**. The first time, the plugin asks you to confirm that the device is low voltage.
+- It switches exactly as with a Shelly: mist on at M7 and off at M9 (with the optional wait), air on while the laser runs. The switch on the main screen, the job pause and the check at job start work the same.
+- The window shows whether the board is linked to ncSender and whether the output is on, including when it is switched somewhere else.
+- **Low voltage only.** Each output gives 5, 12 or 24 V, set by its jumper, and about 0.8 A. A mist pump or air valve that runs on mains needs a Shelly. The dust extractor and the vacuum pump always use a Shelly: they run on mains.
+- An output the Pneumatic ATC uses for its tool clamp is never offered and never switched. An output that another device in this plugin uses is not offered either.
+- The board has no timer of its own, so **Switch off by itself if ncSender stops** is not available on it. Its firmware is updated by ncSender under Accessories.
+
+#### Update from the plugin window
+
+![The plugin window with a bar under the top: version 0.10.0 is ready, What's new shows the release notes, and Update now installs it. Then it says to close the window and open it again.](docs/update.gif)
+
+- When ncSender finds a newer version on GitHub, a bar under the top of the window says so. **What's new** shows the release notes and **Update now** installs it, the same as Settings → Plugins. Your settings are kept.
+- It won't update while a job is running or paused.
+- After the update, close the window and open it again to use the new version. ncSender asks GitHub at most every 15 minutes, so a new version can take that long to show.
 
 #### Amps check
 
@@ -123,7 +143,7 @@ The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly
 
 These are Shelly's own figures. **Do your own research before you buy or wire anything:** check the label and data sheet of your exact device against your machine's rating plate.
 
-**Low-voltage devices, up to 24 V.** A 5, 12 or 24 V valve, pump or relay coil can run through the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly. It has four outputs of about 0.8 A each, and ncSender switches it directly, without this plugin.
+**Low-voltage mist and air, up to 24 V.** A 5, 12 or 24 V mist pump or air valve can run on the [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead of a Shelly: see [Wireless I/O board for mist coolant and air assist](#wireless-io-board-for-mist-coolant-and-air-assist). Each output gives about 0.8 A.
 
 #### Good to know
 
@@ -135,7 +155,7 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
   ![The CoreS3 Lite screen: the vacuum pump starts and the vacuum rises, then the dust extractor starts and its amps climb to 7.2 A of an 8 A relay, turning orange](docs/shop-screen.gif)
 
 - In a macro, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
-- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the job pause, the load warnings of a metering relay and the firmware updates have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the Wireless I/O board, the job pause, the load warnings of a metering relay, the firmware updates and Update now have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 

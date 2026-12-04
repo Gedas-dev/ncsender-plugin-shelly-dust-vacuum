@@ -47,6 +47,11 @@
   #sde-root .sde-seg button:disabled { opacity: .5; cursor: default; }
   #sde-root .sde-seg #sde-off[aria-pressed="true"] { background: color-mix(in srgb, var(--sde-text2) 30%, transparent); color: var(--sde-text); }
   #sde-root .sde-seg #sde-on[aria-pressed="true"] { background: var(--sde-accent); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--sde-accent) 28%, transparent); }
+  #sde-root .sde-seg button[data-via][aria-pressed="true"] { background: var(--sde-accent); color: #fff; }
+  #sde-root .sde-via { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; margin-bottom: 12px; }
+  #sde-root .sde-via[hidden] { display: none; }
+  #sde-root .sde-via .sde-seg button { min-width: 0; padding: 8px 14px; font-size: .9rem; }
+  #sde-root .sde-xio-state { display: block; margin-top: 6px; }
   #sde-root .sde-seg button.pending { animation: sde-pulse 1s ease-in-out infinite; }
   @keyframes sde-pulse { 50% { opacity: .55; } }
   .sde-field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; min-width: 0; }
@@ -86,6 +91,8 @@
   .sde-ack ul { margin: 0 0 12px; padding-left: 20px; } .sde-ack li { margin-bottom: 5px; }
   .sde-ack-list { margin: 0 0 12px; display: grid; gap: 6px; }
   .sde-ack-list div { background: var(--sde-muted); border-radius: 8px; padding: 8px 10px; color: var(--sde-text2); }
+  .sde-ack-part[hidden] { display: none; }
+  .sde-ack-part:not([hidden]) + .sde-ack-part:not([hidden]) { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--sde-border); }
   .sde-ack-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin: 14px 0 8px; }
   .sde-error { background: color-mix(in srgb, var(--sde-bad) 12%, transparent); color: var(--sde-bad); border-radius: 10px; padding: 10px 12px; font-weight: 600; }
   .sde-log div { display: flex; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--sde-border); min-width: 0; }
@@ -284,6 +291,18 @@
     .sde-hero, .sde-dpanel { padding-left: 14px; padding-right: 14px; }
     .sde-ring { width: 104px; height: 104px; }
   }
+
+  /* Update this plugin from its own window, with ncSender's own plugin update (the same as Settings > Plugins). */
+  .sdu-upd { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--color-border, #3a4652); background: color-mix(in srgb, var(--color-accent, #1abc9c) 10%, transparent); }
+  .sdu-upd[hidden], .sdu-upd [hidden] { display: none !important; }
+  .sdu-upd-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .sdu-upd-icon { flex: none; width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--color-accent, #1abc9c); color: #fff; font-weight: 800; font-size: 14px; }
+  .sdu-upd-text { flex: 1 1 14em; min-width: 0; font-size: .92em; line-height: 1.4; }
+  .sdu-upd-text b { font-weight: 700; }
+  .sdu-upd-text.bad { color: #ff7b72; } .sdu-upd-text.good { color: #3fb950; }
+  .sdu-upd-list { margin: 0; padding: 8px 12px 8px 30px; border-radius: 8px; background: var(--color-surface-muted, #1c252e); font-size: .86em; line-height: 1.5; max-height: 30vh; overflow-y: auto; }
+  .sdu-upd-list h5 { margin: 6px 0 2px -18px; font-size: .78em; letter-spacing: .07em; text-transform: uppercase; color: var(--color-text-secondary, #9aa7b3); }
+  .sdu-upd-list h5:first-child { margin-top: 0; }
 </style>
 
 <div class="sde" id="sde-root">
@@ -295,6 +314,15 @@
       <button type="button" role="tab" data-page="devices" aria-selected="false">Devices<span class="sde-pill" id="sde-pages-pill" hidden></span></button>
     </div>
     <button class="sde-btn sde-close" id="sde-close" type="button">Close</button>
+  </div>
+  <div class="sdu-upd" id="sdu-upd" role="status" hidden>
+    <div class="sdu-upd-row">
+      <span class="sdu-upd-icon" aria-hidden="true">&uarr;</span>
+      <span class="sdu-upd-text" id="sdu-upd-text"></span>
+      <button class="sde-btn sec" id="sdu-upd-notes" type="button">What's new</button>
+      <button class="sde-btn" id="sdu-upd-go" type="button">Update now</button>
+    </div>
+    <ul class="sdu-upd-list" id="sdu-upd-list" hidden></ul>
   </div>
 
   <div class="sde-tabs" id="sde-tabs" role="tablist" hidden></div>
@@ -309,6 +337,7 @@
 
     <div class="sde-view" data-view="ack" hidden>
       <div class="sde-card sde-ack">
+       <div class="sde-ack-part" id="sde-ack-amps">
         <h4>Check the amps before you connect a machine</h4>
         <p>A relay can only switch so much current. A machine that draws more overheats the relay, or welds its contacts shut, and then it can't be switched off any more.</p>
         <div class="sde-ack-list" id="sde-ack-list"></div>
@@ -318,11 +347,22 @@
           <li>A motor draws several times that for a moment when it starts. Leave a wide margin, or let the relay switch a contactor.</li>
           <li>If you are not sure, ask an electrician.</li>
         </ul>
+       </div>
+       <div class="sde-ack-part" id="sde-ack-low" hidden>
+        <h4>The Wireless I/O board is for low voltage only</h4>
+        <p>Each output gives 5, 12 or 24 V, as its jumper is set, and about 0.8 A. Mains on the board destroys it and is dangerous.</p>
+        <div class="sde-ack-list" id="sde-ack-low-list"></div>
+        <ul>
+          <li>Connect only a low-voltage device: an air valve, a small pump, or the coil of a relay or contactor.</li>
+          <li>A mist pump or an air valve that runs on mains needs a Shelly instead.</li>
+          <li>Set the output's jumper to the device's voltage before you connect it.</li>
+        </ul>
+       </div>
         <div class="sde-ack-actions">
           <button class="sde-btn sec" id="sde-ack-back" type="button">Go back</button>
           <button class="sde-btn" id="sde-ack-ok" type="button">I have checked the amps: save</button>
         </div>
-        <span class="sde-hint">Asked once for each new Shelly address. The relays and their limits are listed in the plugin's README on GitHub.</span>
+        <span class="sde-hint" id="sde-ack-hint">Asked once for each new Shelly address. The relays and their limits are listed in the plugin's README on GitHub.</span>
       </div>
     </div>
 
@@ -392,6 +432,20 @@
           </ol>
           <button class="sde-btn" id="sde-guide-find" type="button">Find my Shelly</button>
         </div>
+        <div class="sde-via" id="sde-via-row">
+          <b id="sde-via-label">Connected to</b>
+          <div class="sde-seg" role="group" id="sde-via" aria-labelledby="sde-via-label">
+            <button type="button" data-via="shelly" aria-pressed="true">Shelly relay</button>
+            <button type="button" data-via="xio" aria-pressed="false">Wireless I/O</button>
+          </div>
+        </div>
+        <div id="sde-xio-box" hidden>
+          <label class="sde-field" for="sde-xout">Output on the Wireless I/O board</label>
+          <select class="sde-input" id="sde-xout"></select>
+          <span class="sde-hint sde-xio-state" id="sde-xio-state"></span>
+          <span class="sde-limit" id="sde-xio-note"><b>Low voltage only.</b> Each output gives 5, 12 or 24 V (set by its jumper) and about 0.8 A: for an air valve, a small mist pump, or the coil of a relay. Never connect mains to the board.</span>
+        </div>
+        <div id="sde-shelly-box">
         <label class="sde-field" for="sde-host" id="sde-host-label">Shelly address</label>
         <div class="sde-line">
           <input class="sde-input" id="sde-host" placeholder="192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
@@ -412,6 +466,7 @@
         <label class="sde-field">Relay channel
           <span class="sde-unit"><input class="sde-input" id="sde-channel" type="number" min="0" max="7" step="1" inputmode="numeric"> 0, unless the Shelly has several outputs</span>
         </label>
+        </div>
       </div>
 
       <div class="sde-card">
@@ -543,6 +598,10 @@
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
   function copy(v) { return JSON.parse(JSON.stringify(v)); }
+  // Set up: a Shelly with an address, or a Wireless I/O output whose low-voltage notice was confirmed (as in commands.js).
+  function isSet(s) { return !!s && (s.via === 'xio' ? s.ackOut === s.out : !!s.host); }
+  function xio(s) { return !!s && s.via === 'xio'; }
+  function outName(n) { return 'OUT' + (n + 1); }
   function words(key) { return WORDS[key] || { switchName: st.devices[key].title, it: 'it' }; }
 
   // Times come from ncSender's clock, which may not be this screen's.
@@ -572,6 +631,8 @@
     var f = forms[cur];
     $('sde-host').value = f.host;
     $('sde-channel').value = f.channel;
+    renderXout();
+    $('sde-xout').value = String(f.out);
     $('sde-delay').value = f.offDelaySec;
     $('sde-trigger').value = f.trigger;
     $('sde-offmode').value = f.offMode;
@@ -593,6 +654,8 @@
     f.offDelaySec = isFinite(delay) ? Math.min(600, Math.max(0, delay)) : was.offDelaySec;
     var channel = parseInt($('sde-channel').value, 10);
     f.channel = isFinite(channel) ? Math.min(7, Math.max(0, channel)) : was.channel;
+    var out = parseInt($('sde-xout').value, 10);
+    f.out = isFinite(out) ? Math.min(3, Math.max(0, out)) : was.out;
     var pin = parseInt($('sde-pin').value, 10);
     f.panelPin = isFinite(pin) ? pin : -1;
   }
@@ -705,11 +768,11 @@
     $('sde-sw-show').hidden = !modern;
     $('sde-sw-fields').hidden = !(modern && sw[cur].show);
     if (modern) {
-      var mine = sw[cur], was = swSaved ? swSaved[cur] : mine, hasHost = !!d.settings.host;
+      var mine = sw[cur], was = swSaved ? swSaved[cur] : mine, hasHost = isSet(d.settings);
       $('sde-sw-show').setAttribute('aria-checked', mine.show ? 'true' : 'false');
       $('sde-sw-hold').setAttribute('aria-checked', mine.hold ? 'true' : 'false');
       if (!mine.show) msg = 'Turn this on for an On / Off switch for ' + w.it + ' on the main screen and the pendant. No controller output is used.';
-      else if (!hasHost) msg = 'The switch appears once this Shelly\'s address is saved.';
+      else if (!hasHost) msg = xio(f) ? 'The switch appears once the output is saved.' : 'The switch appears once this Shelly\'s address is saved.';
       else if (!same(mine, was)) msg = 'Press Save to ' + (was.show ? 'change the switch.' : 'put the switch on the main screen.');
       else { c += ' good'; msg = 'On the main screen as “' + was.name + '”. It switches ' + w.it + ' and shows when it runs. No controller output is used.'; }
       text($('sde-sw-hold-out'), cur === 'pump'
@@ -758,10 +821,10 @@
   // One device's state in a few words, for its tab and its headline.
   function stateOf(key) {
     var d = st.devices[key], r = d.relay;
-    if (!d.settings.host) return { dot: '', head: 'Not set up yet', on: false, off: false, pending: false };
+    if (!isSet(d.settings)) return { dot: '', head: 'Not set up yet', on: false, off: false, pending: false };
     if (r.switching === true) return { dot: ' busy', head: 'Switching on…', on: true, off: false, pending: true };
     if (r.switching === false) return { dot: ' busy', head: 'Switching off…', on: false, off: true, pending: true };
-    if (r.reachable === false) return { dot: ' bad', head: "Can't reach the Shelly", on: false, off: false, pending: false };
+    if (r.reachable === false) return { dot: ' bad', head: xio(d.settings) ? "Can't reach the board" : "Can't reach the Shelly", on: false, off: false, pending: false };
     if (r.output === true) return { dot: ' on', head: 'Running', on: true, off: false, pending: false };
     if (r.output === false) return { dot: '', head: 'Off', on: false, off: true, pending: false };
     return { dot: ' busy', head: 'Checking…', on: false, off: false, pending: false };
@@ -888,11 +951,12 @@
 
   // One line for the whole window: all fine, or the first thing that needs attention, which a click goes to.
   function summary() {
-    var set = st.order.filter(function (k) { return !!st.devices[k].settings.host; });
+    var set = st.order.filter(function (k) { return isSet(st.devices[k].settings); });
     if (!set.length) return { kind: 'warn', text: 'Not set up yet', key: st.order[0], page: 'settings' };
     for (var i = 0; i < set.length; i++) {
       var d = st.devices[set[i]], r = d.relay;
-      if (r.reachable === false) return { kind: 'bad', text: d.title + ": can't reach the Shelly", key: set[i], page: 'settings' };
+      if (r.reachable === false) return { kind: 'bad', text: d.title + (xio(d.settings) ? ": can't reach the Wireless I/O board" : ": can't reach the Shelly"), key: set[i], page: 'settings' };
+      if (xio(d.settings) && r.error) return { kind: 'bad', text: d.title + ': ' + outName(d.settings.out) + ' is not switched', key: set[i], page: 'settings' };
       if (r.faults && r.faults.length) return { kind: 'bad', text: d.title + ': the Shelly reports a fault', key: set[i], page: 'settings' };
       if (r.load === 'over') return { kind: 'bad', text: d.title + ': over its amps', key: set[i], page: 'settings' };
     }
@@ -903,7 +967,8 @@
       var f = st.devices[set[j]].firmware;
       if (f && f.latest && !f.updating) return { kind: '', text: 'Firmware update for the ' + st.devices[set[j]].title.toLowerCase(), key: set[j], page: 'devices' };
     }
-    return { kind: 'ok', text: set.length === 1 ? 'All good' : 'All ' + set.length + ' Shellys answer', key: null, page: null };
+    var allShelly = set.every(function (k) { return !xio(st.devices[k].settings); });
+    return { kind: 'ok', text: set.length === 1 ? 'All good' : 'All ' + set.length + (allShelly ? ' Shellys answer' : ' devices answer'), key: null, page: null };
   }
   var sumGo = null;
   function renderSummary() {
@@ -950,10 +1015,56 @@
         '<button class="sde-btn' + (can ? '' : ' sec') + '" type="button" data-ip="' + esc(x.ip) + '"' + (can ? '' : ' disabled') + '>Use</button></div>';
     }).join(''));
   }
+  /** Connected to a Shelly or to the Wireless I/O board: the fields of the one chosen. */
+  function renderVia(d, f) {
+    var x = st.xio || { available: false };
+    var onBoard = xio(f);
+    // Only the mist coolant and the air assist can be on the board: the extractor and the pump are mains machines.
+    $('sde-via-row').hidden = !d.canBoard;
+    Array.prototype.forEach.call($('sde-via').querySelectorAll('button'), function (b) {
+      b.setAttribute('aria-pressed', b.getAttribute('data-via') === f.via ? 'true' : 'false');
+      // An ncSender without the Wireless USB API can't switch the board: only offered when already chosen.
+      if (b.getAttribute('data-via') === 'xio') { b.disabled = !x.available && !onBoard; b.title = b.disabled ? 'Needs a newer ncSender' : ''; }
+    });
+    $('sde-shelly-box').hidden = onBoard;
+    $('sde-xio-box').hidden = !onBoard;
+    if (!onBoard) return;
+    renderXout();
+    if ($('sde-xout').value !== String(f.out)) $('sde-xout').value = String(f.out);
+    var n = f.out, msg, c = 'sde-hint sde-xio-state';
+    if (!x.available) { c += ' bad'; msg = "This ncSender can't switch the board from a plugin. Update ncSender."; }
+    else if ((x.drawbars || []).indexOf(n) >= 0) { c += ' bad'; msg = outName(n) + " is the Pneumatic ATC's tool clamp. Pick another output."; }
+    else if (!x.linked) { c += ' bad'; msg = "The board isn't linked to ncSender. Check that it has power and is paired with the Wireless USB."; }
+    else {
+      var state = x.outs && Object.prototype.hasOwnProperty.call(x.outs, n) ? (x.outs[n] ? 'on' : 'off') : null;
+      c += ' good'; msg = 'The board is linked' + (state ? '. ' + outName(n) + ' is ' + state + ' right now.' : '.');
+      if (f.ackOut !== f.out) msg += ' Save to use it: you are asked once to confirm it is a low-voltage device.';
+    }
+    cls($('sde-xio-state'), c);
+    text($('sde-xio-state'), msg);
+  }
+  function freeOut(n) {
+    var x = st.xio || {};
+    if ((x.drawbars || []).indexOf(n) >= 0) return false;
+    return !st.order.some(function (k) { return k !== cur && xio(forms[k]) && forms[k].out === n; });
+  }
+  /** OUT1..OUT4, with the ones taken elsewhere marked and not offered. */
+  function renderXout() {
+    var x = st.xio || {}, markup = '';
+    for (var n = 0; n < 4; n++) {
+      var by = st.order.filter(function (k) { return k !== cur && xio(forms[k]) && forms[k].out === n; }).map(function (k) { return st.devices[k].title.toLowerCase(); });
+      var clamp = (x.drawbars || []).indexOf(n) >= 0;
+      var note = clamp ? " · the Pneumatic ATC's tool clamp" : by.length ? ' · used by the ' + by.join(' and the ') : '';
+      // The tool clamp is never offered. An output another device here uses is not offered either, unless it is this one's (then Save says so).
+      markup += '<option value="' + n + '"' + (clamp || (by.length && n !== forms[cur].out) ? ' disabled' : '') + '>' + outName(n) + esc(note) + '</option>';
+    }
+    html($('sde-xout'), markup);
+  }
+
   function renderGuide(d) {
-    var f = forms[cur], hasHost = !!d.settings.host;
-    $('sde-guide').hidden = hasHost;
-    if (hasHost) return;
+    var f = forms[cur], hasHost = isSet(d.settings);
+    $('sde-guide').hidden = hasHost || xio(f);
+    if (hasHost || xio(f)) return;
     text($('sde-guide-title'), 'Set up the ' + d.title.toLowerCase());
     var typed = !!f.host, tested = typed && !!tested_ok();
     cls($('sde-g1'), typed ? 'done' : '');
@@ -966,14 +1077,14 @@
     if (!st) return;
     if (!st.devices[cur]) cur = st.order[0];
     if (!forms) fill(st);
-    var d = st.devices[cur], f = forms[cur], r = d.relay, hasHost = !!d.settings.host, last = d.recent[0], s = stateOf(cur), w = words(cur);
+    var d = st.devices[cur], f = forms[cur], r = d.relay, hasHost = isSet(d.settings), last = d.recent[0], s = stateOf(cur), w = words(cur);
     renderTabs();
     renderSummary();
     renderFind();
     renderGuide(d);
 
     var sub = last ? last.why + ' · ' + ago(last.t) : '';
-    if (!hasHost) sub = "Enter this Shelly's address below, then Save.";
+    if (!hasHost) sub = xio(f) ? "Pick the board's output below, then Save." : "Enter this Shelly's address below, then Save.";
     else if (r.switching === null && (r.reachable === false || r.output === null)) sub = '';
     else if (r.switching === null && r.output === true) {
       if (d.offInSec !== null) sub = 'Switches off in ' + d.offInSec + ' s';
@@ -996,6 +1107,7 @@
     renderLimit(d, f);
 
     text($('sde-host-label'), 'Shelly address for ' + w.it);
+    renderVia(d, f);
     $('sde-enabled').setAttribute('aria-checked', f.enabled ? 'true' : 'false');
     $('sde-notify').setAttribute('aria-checked', f.notify ? 'true' : 'false');
     $('sde-trigger').disabled = $('sde-delay').disabled = $('sde-offmode').disabled = !f.enabled;
@@ -1024,7 +1136,8 @@
 
     // Safety. The watchdog is not offered for a device that must not stop by a timer (the pump).
     var wd = d.watchdog || { sec: 90, armed: false, renewedSecAgo: null };
-    $('sde-watchdog-row').hidden = $('sde-watchdog-out').hidden = !d.canTimer;
+    // ... nor on the Wireless I/O board, which has no timer of its own.
+    $('sde-watchdog-row').hidden = $('sde-watchdog-out').hidden = !d.canTimer || xio(f);
     $('sde-watchdog').setAttribute('aria-checked', f.watchdog ? 'true' : 'false');
     var wmsg = 'The Shelly gets a ' + wd.sec + '-second timer that ncSender keeps renewing while ' + w.it + ' runs. If ncSender or its computer stops, ' + w.it + ' switches off by itself within ' + wd.sec + ' seconds.';
     var wc = 'sde-hint';
@@ -1070,7 +1183,7 @@
   function askedKey(key) { return st.devices[key].settings.host.toLowerCase(); }
   function fwOf(key) { return st.devices[key].firmware; }
   function hasUpdate(key) { var f = fwOf(key); return !!(f && f.latest && !f.updating); }
-  function online(key) { var d = st.devices[key]; return !!d.settings.host && d.relay.reachable === true; }
+  function online(key) { var d = st.devices[key]; return isSet(d.settings) && d.relay.reachable === true; }
 
   function renderPages() {
     Array.prototype.forEach.call($('sde-pages').querySelectorAll('button'), function (b) { b.setAttribute('aria-selected', b.getAttribute('data-page') === page ? 'true' : 'false'); });
@@ -1085,7 +1198,7 @@
   /** One row of the list: its dot says whether the Shelly answers, its badge whether it wants something. */
   function navRow(key) {
     var d = st.devices[key], f = fwOf(key), r = d.relay;
-    var dot = !d.settings.host ? '' : r.reachable === true ? (r.faults && r.faults.length ? ' warn' : ' on') : (r.reachable === false ? ' bad' : '');
+    var dot = !isSet(d.settings) ? '' : r.reachable === true ? (r.faults && r.faults.length ? ' warn' : ' on') : (r.reachable === false ? ' bad' : '');
     var pill = f && f.updating ? '<span class="sde-pill busy">…</span>' : hasUpdate(key) ? '<span class="sde-pill">↑</span>' : '';
     return '<button type="button" role="tab" data-key="' + key + '" aria-selected="' + (key === cur ? 'true' : 'false') + '">' +
       '<span class="sde-cdot' + dot + '"></span><span class="sde-dname">' + esc(d.title) + '</span>' + pill + '</button>';
@@ -1109,6 +1222,8 @@
     var key = cur, d = st.devices[key], r = d.relay, f = fwOf(key), dev = d.device, hasHost = !!d.settings.host;
     var s = stateOf(key);
     text($('sde-dtitle'), d.title);
+    if (xio(d.settings)) { renderBoardDevice(d, r, s); return; }
+    $('sde-fw-check').hidden = false;
 
     // Chips: connection, what it is, its firmware.
     var conn = !hasHost ? ['Not set up', 'off'] : r.reachable === true ? ['Connected', 'ok'] : r.reachable === false ? ['Offline', 'warn'] : ['Checking…', 'off'];
@@ -1176,6 +1291,28 @@
     text($('sde-dev-note'), !hasHost ? 'This device has no Shelly yet. Open Settings, choose ' + d.title.toLowerCase() + ', and enter its address.'
       : d.powerOn === 'on' ? 'This relay switches on by itself whenever the Shelly gets power. For a machine that is usually not wanted: set it to Off in the Shelly app.' : '');
     cls($('sde-dev-note'), 'sde-note' + (d.powerOn === 'on' ? ' warn' : ''));
+  }
+
+  /** A device on the Wireless I/O board: no Shelly, so no firmware or relay details here; the board is ncSender's. */
+  function renderBoardDevice(d, r, s) {
+    var on = isSet(d.settings), x = st.xio || {};
+    var conn = !on ? ['Not set up', 'off'] : r.reachable === true ? ['Connected', 'ok'] : r.reachable === false ? ['Offline', 'warn'] : ['Checking…', 'off'];
+    html($('sde-chips'), '<span class="sde-chip ' + conn[1] + '">' + conn[0] + '</span><span class="sde-chip">Wireless I/O · ' + outName(d.settings.out) + '</span>');
+    $('sde-fw-go').hidden = true;
+    $('sde-fw-confirm').hidden = true;
+    $('sde-fw-run').hidden = true;
+    $('sde-fw-check').hidden = true;
+    html($('sde-tiles'), tile('Connection', conn[0], on ? 'Wireless I/O board' : 'Set it up under Settings', conn[1] === 'ok' ? 'ok' : (conn[1] === 'warn' ? 'bad' : 'off')) +
+      tile('Output', outName(d.settings.out), 'Low voltage, about 0.8 A', '') +
+      tile('State', !on || r.reachable === false ? '—' : s.head, '', s.on && !s.pending ? 'ok' : 'off'));
+    html($('sde-fw-grid'), field('Board', x.available ? (x.linked ? 'Linked to ncSender' : 'Not linked') : 'Needs a newer ncSender'));
+    cls($('sde-fw-note'), 'sde-note');
+    text($('sde-fw-note'), "The board's own firmware is updated by ncSender, under Accessories.");
+    html($('sde-dev-grid'), field('Connected to', 'Wireless I/O board') + field('Output', outName(d.settings.out)) +
+      field('Voltage', '5, 12 or 24 V, set by its jumper') + field('Current', 'About 0.8 A'));
+    cls($('sde-dev-note'), 'sde-note');
+    text($('sde-dev-note'), on ? 'For low-voltage devices only. One that runs on mains needs a Shelly.'
+      : 'Open Settings, choose ' + d.title.toLowerCase() + ', pick its output and Save.');
   }
 
   /** While a Shelly updates, and right after: a ring with the time it has taken, and the steps. */
@@ -1249,7 +1386,15 @@
 
   /** The amps notice: every device whose address is new since it was last confirmed. */
   function renderAck() {
-    html($('sde-ack-list'), asking.map(function (key) {
+    var amps = asking.filter(function (key) { return !xio(forms[key]); }), low = asking.filter(function (key) { return xio(forms[key]); });
+    $('sde-ack-amps').hidden = !amps.length;
+    $('sde-ack-low').hidden = !low.length;
+    text($('sde-ack-ok'), low.length && amps.length ? 'I have checked both: save' : low.length ? 'It is a low-voltage device: save' : 'I have checked the amps: save');
+    text($('sde-ack-hint'), low.length && !amps.length ? 'Asked once for each output you pick.' : "Asked once for each new Shelly address or output. The relays and their limits are listed in the plugin's README on GitHub.");
+    html($('sde-ack-low-list'), low.map(function (key) {
+      return '<div><b>' + esc(st.devices[key].title) + '</b> · Wireless I/O ' + outName(forms[key].out) + '</div>';
+    }).join(''));
+    html($('sde-ack-list'), amps.map(function (key) {
       var found = limitFor(key, forms[key].host);
       return '<div><b>' + esc(st.devices[key].title) + '</b> · ' + esc(forms[key].host) + ' · '
         + (found.known && found.limit ? 'this Shelly switches up to <b>' + esc(limitWords(found.limit)) + '</b>' : 'its limit is on its label and in its manual') + '</div>';
@@ -1329,8 +1474,11 @@
       var key = st.order[i], pin = forms[key].panelPin;
       if (pin >= 0 && ports.taken[pin]) { saveError = st.devices[key].title + ': P' + pin + ' is used by ' + ports.taken[pin] + '. Pick another output for the switch.'; render(); return; }
     }
-    // A new Shelly address: the amps notice comes first, once.
-    var need = st.order.filter(function (key) { return forms[key].host && forms[key].host !== forms[key].ackHost; });
+    // A new Shelly address: the amps notice comes first, once. A new board output: the low-voltage notice.
+    var need = st.order.filter(function (key) {
+      var f = forms[key];
+      return xio(f) ? f.ackOut !== f.out : !!f.host && f.host !== f.ackHost;
+    });
     if (need.length) {
       asking = need; saveError = null; renderAck(); show('ack');
       // Start at the top of the notice, whatever was scrolled to before.
@@ -1367,10 +1515,28 @@
   });
   $('sde-fw-check').addEventListener('click', function () { ask({ action: 'fwcheck', device: cur }).then(soon); });
 
+  $('sde-via').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('button[data-via]') : null;
+    if (!b || !forms || b.disabled) return;
+    read();
+    forms[cur].via = b.getAttribute('data-via');
+    // Onto the board: start on a free output, never on the tool clamp or one another device here uses.
+    if (forms[cur].via === 'xio' && !freeOut(forms[cur].out)) {
+      for (var n = 0; n < 4; n++) if (freeOut(n)) { forms[cur].out = n; break; }
+    }
+    // Back to a Shelly: the address it had, if any, comes back in the field.
+    if (forms[cur].via === 'shelly') {
+      if (!forms[cur].host && saved[cur].host) { forms[cur].host = saved[cur].host; $('sde-host').value = saved[cur].host; }
+      forms[cur].out = saved[cur].out;      // a board output only looked at is not a change
+    }
+    saveError = null; findOpen = false;
+    render();
+  });
+  $('sde-xout').addEventListener('change', function () { if (forms) { read(); saveError = null; render(); } });
   $('sde-ack-back').addEventListener('click', function () { asking = null; render(); });
   $('sde-ack-ok').addEventListener('click', function () {
     if (!asking || !forms) return;
-    asking.forEach(function (key) { forms[key].ackHost = forms[key].host; });
+    asking.forEach(function (key) { if (xio(forms[key])) forms[key].ackOut = forms[key].out; else forms[key].ackHost = forms[key].host; });
     asking = null;
     show('main');
     doSave();
@@ -1404,5 +1570,75 @@
     if (++beats % 5 === 0 && document.activeElement !== $('sde-pin')) loadPorts();
   }, 1000);
   ask({}).then(loadPorts);
+  // ---- Update this plugin from its own window ---------------------------------------------
+  // Asks ncSender (GET /api/plugins/<id>/check-update) whether GitHub has a newer version, when the window
+  // opens and every 30 minutes, and installs it with ncSender's own update (POST /api/plugins/<id>/update),
+  // the same as Settings > Plugins: settings are kept. Not while a job is running or paused.
+  (function () {
+    var UPD_EVERY_MS = 30 * 60 * 1000;
+    var u = { info: null, state: 'idle', error: '', notes: false };
+    var el = function (id) { return root.querySelector('#' + id); };
+    var updBase = function () { return (BASE) + '/api/plugins/' + encodeURIComponent(PLUGIN_ID); };
+    var updEsc = function (t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); };
+    // ncSender's own release-notes format: "### Section" and "- **Topic**: text." lines.
+    function notesHtml(md) {
+      return String(md || '').split(/\r?\n/).map(function (line) {
+        var h = /^#{3,}\s*(.+)$/.exec(line), li = /^\s*[-*]\s+(.+)$/.exec(line);
+        if (h) return '<h5>' + updEsc(h[1]) + '</h5>';
+        if (li) return '<li>' + updEsc(li[1]).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>') + '</li>';
+        return '';
+      }).join('');
+    }
+    function jobBusy() {
+      return fetch((BASE) + '/api/server-state', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (s) { var j = s && s.jobLoaded; if (!s) return null; return !!(j && (j.status === 'running' || j.status === 'paused')); }, function () { return null; });
+    }
+    function render() {
+      var box = el('sdu-upd'), i = u.info;
+      if (!box) return;
+      box.hidden = !(i && i.hasUpdate) && u.state !== 'done';
+      if (box.hidden) return;
+      var text = el('sdu-upd-text'), go = el('sdu-upd-go');
+      text.className = 'sdu-upd-text' + (u.state === 'error' ? ' bad' : u.state === 'done' ? ' good' : '');
+      if (u.state === 'done') text.innerHTML = 'Updated to <b>' + updEsc(i.latestVersion) + '</b>. Close this window and open it again to use the new version.';
+      else if (u.state === 'busy') text.innerHTML = 'Updating to <b>' + updEsc(i.latestVersion) + '</b>…';
+      else if (u.state === 'error') text.textContent = u.error;
+      else text.innerHTML = 'Version <b>' + updEsc(i.latestVersion) + '</b> of this plugin is ready. You have ' + updEsc(i.currentVersion) + '. Your settings are kept.';
+      go.textContent = u.state === 'done' ? 'Close' : u.state === 'busy' ? 'Updating…' : u.state === 'error' ? 'Try again' : 'Update now';
+      go.disabled = u.state === 'busy';
+      el('sdu-upd-notes').hidden = !i.releaseNotes || u.state === 'done';
+      el('sdu-upd-notes').textContent = u.notes ? 'Hide' : "What's new";
+      var list = el('sdu-upd-list');
+      list.hidden = !u.notes || u.state === 'done';
+      if (u.notes) list.innerHTML = notesHtml(i.releaseNotes);
+    }
+    function check() {
+      if (!document.body.contains(root) || u.state === 'busy' || u.state === 'done') return;
+      fetch(updBase() + '/check-update', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (j) { if (j && typeof j.hasUpdate === 'boolean') { u.info = j; render(); } }, function () {});
+    }
+    el('sdu-upd-notes').addEventListener('click', function () { u.notes = !u.notes; render(); });
+    el('sdu-upd-go').addEventListener('click', function () {
+      if (u.state === 'done') { var c = el('sde-close'); if (c) c.click(); return; }
+      if (u.state === 'busy' || u.asking || !u.info || !u.info.hasUpdate) return;
+      u.asking = true;
+      jobBusy().then(function (busy) {
+        u.asking = false;
+        if (busy === null) { u.state = 'error'; u.error = "Couldn't ask ncSender whether a job is running, so nothing was updated. Try again."; render(); return; }
+        if (busy) { u.state = 'error'; u.error = 'A job is running or paused. Update the plugin when the job has finished.'; render(); return; }
+        u.state = 'busy'; u.error = ''; render();
+        fetch(updBase() + '/update', { method: 'POST' }).then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (j) {
+            if (r.ok) { u.state = 'done'; u.notes = false; }
+            else { u.state = 'error'; u.error = 'The update did not work: ' + ((j && (j.error || j.message)) || ('ncSender answered ' + r.status)) + '. Try again, or update under Settings > Plugins.'; }
+            render();
+          });
+        }, function () { u.state = 'error'; u.error = "ncSender couldn't be reached. Try again, or update under Settings > Plugins."; render(); });
+      });
+    });
+    setTimeout(check, 1200);
+    var timer = setInterval(function () { if (!document.body.contains(root)) { clearInterval(timer); return; } check(); }, UPD_EVERY_MS);
+  })();
+
 })();
 </script>

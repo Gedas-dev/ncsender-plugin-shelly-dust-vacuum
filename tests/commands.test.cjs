@@ -40,6 +40,20 @@ function boot(saved, opts) {
   };
   // Like the host: after onSet returns, the output is as asked, unless it returned false.
   h.flip = (id, on) => { const r = h.outs[id].onSet(on, {}); if (r !== false) h.outs[id].on = on; return r; };
+  // Francis's Wireless I/O board, through ncSender's Wireless USB (pluginContext.dongle). It reports its
+  // outputs in a status line; a switch shows in the next report (here: at once, unless it is "deaf").
+  h.xio = { present: true, linked: true, outs: [0, 0, 0, 0], dr: 0, deaf: false, sends: [], message: null };
+  if (opts.xio) pluginContext.dongle = {
+    send: (name, payload) => {
+      h.xio.sends.push(name + ' ' + payload);
+      const m = /^out (\d) ([01])$/.exec(payload);
+      if (name === 'xio' && m && h.xio.linked && !h.xio.deaf) h.xio.outs[+m[1]] = +m[2];
+    },
+    getDevices: () => !h.xio.present ? [] : [{ name: 'xio', connected: h.xio.linked, lastSeenMs: h.xio.linked ? 300 : 60000,
+      lastMessage: h.xio.message !== null ? h.xio.message : 'status in0=0 in1=0 ' + h.xio.outs.map((v, n) => 'out' + n + '=' + v).join(' ') + (h.xio.dr ? ' dr=' + h.xio.dr.toString(16) : '') }],
+    supportsWait: true
+  };
+  h.xioSends = () => h.xio.sends.filter((x) => /^xio out /.test(x)).map((x) => x.slice(4));
   if (!opts.noHttp) pluginContext.http = {
     request: (call, done) => { h.requests.push({ url: call.url, timeoutMs: call.timeoutMs, done }); return true; }
   };
@@ -52,7 +66,7 @@ function boot(saved, opts) {
   // the dust extractor, and gets that device's part of the answer (the whole one is in .all).
   h.ask = (req, key) => {
     req = Object.assign({}, req || {});
-    key = key || req.device || 'dust';
+    key = key || req.device || opts.key || 'dust';
     if (req.action && req.action !== 'save' && !req.device) req.device = key;
     if (req.action === 'save' && req.settings && !['dust', 'pump', 'mist', 'air'].some((k) => req.settings[k])) req.settings = { [key]: req.settings };
     const full = JSON.parse(vm.runInContext('JSON.stringify(onRequest(' + JSON.stringify(req) + '))', sandbox));
@@ -137,7 +151,8 @@ const BOTH = { version: 2, devices: {
 } };
 // Settings as they come back since 0.7: the address the amps notice was confirmed for rides along.
 // Saved without it (every earlier version), an address already in use counts as confirmed.
-const ACK = (s) => Object.assign({}, s, { ackHost: s.host });
+// Settings as they load: the amps notice counted as confirmed for an address in use, and the 0.10 fields at their defaults (a Shelly).
+const ACK = (s) => Object.assign({}, s, { ackHost: s.host, via: 'shelly', out: 0, ackOut: -1 });
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
@@ -426,8 +441,8 @@ test('the window: save, and a bad address is refused', () => {
   st = h.ask({ action: 'save', settings: { host: 'http://10.0.0.7/', channel: '1', enabled: true, trigger: 'nonsense', offDelaySec: '9999', notify: false } });
   assert.strictEqual(st.saveError, null);
   assert.strictEqual(h.stored.version, 2);
-  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '10.0.0.7' });
-  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '' });
+  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '10.0.0.7', via: 'shelly', out: 0, ackOut: -1 });
+  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1 });
   h.send('M4');
   assert.deepStrictEqual(h.sets(), ['id=1&on=true']);
   assert.ok(/^http:\/\/10\.0\.0\.7\/rpc\//.test(h.requests[h.requests.length - 1].url));
@@ -638,7 +653,7 @@ test('settings saved by 0.1 / 0.2 become the dust extractor; the pump starts emp
   const h = boot(Object.assign({}, CFG, { panelPin: 2 }));
   const all = h.ask().all;
   assert.deepStrictEqual(all.devices.dust.settings, ACK(Object.assign({}, CFG, { panelPin: 2 })));
-  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '' });
+  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1 });
   assert.strictEqual(all.devices.pump.title, 'Vacuum pump');
 });
 
@@ -2319,12 +2334,13 @@ test('the pictures always move, and only the state card says whether a device ru
   const settledOn = stateOf.split('\n').filter((l) => /on: true/.test(l) && /pending: false/.test(l));
   assert.strictEqual(settledOn.length, 1);
   assert.ok(/^\s*if \(r\.output === true\) return \{ dot: ' on', head: 'Running'/.test(settledOn[0]), 'only a reported "on" reads Running');
-  const order = ['!d.settings.host', 'r.switching === true', 'r.switching === false', 'r.reachable === false', 'r.output === true'].map((t) => stateOf.indexOf(t));
-  assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'no address, switching and unreachable are all ruled out first');
+  const order = ['!isSet(d.settings)', 'r.switching === true', 'r.switching === false', 'r.reachable === false', 'r.output === true'].map((t) => stateOf.indexOf(t));
+  assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'not set up, switching and unreachable are all ruled out first');
 });
 
 test('Close is a big button at the top right, as in every plugin, and is there on every view', () => {
-  const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
+  const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sdu-upd"'));    // the update banner follows the head
+  assert.ok(WINDOW.indexOf('<div class="sdu-upd"') < WINDOW.indexOf('<div class="sde-tabs"'), 'the update banner sits just under the top bar');
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
   assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => (/data-page="(\w+)"/.exec(b) || /id="([\w-]+)"/.exec(b))[1]), ['sde-sum', 'settings', 'devices', 'sde-close'], 'the name and its status line, then Settings | Devices, then Close');
   assert.ok(/class="sde-btn sde-close"/.test(head) && !/sde-close" [^>]*hidden/.test(head), 'a full button, never hidden');
@@ -2353,15 +2369,16 @@ test('the window floats with a small even margin and takes the rest of the scree
 
 test('a new Shelly address is saved only after the amps notice was confirmed', () => {
   const save = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf("$('sde-save').addEventListener('click'"), WINDOW_SCRIPT.indexOf('function doSave()'));
-  assert.ok(/forms\[key\]\.host && forms\[key\]\.host !== forms\[key\]\.ackHost/.test(save), 'asked for every address that differs from the confirmed one');
+  assert.ok(/return xio\(f\) \? f\.ackOut !== f\.out : !!f\.host && f\.host !== f\.ackHost;/.test(save), 'asked for every address, and every board output, that differs from the confirmed one');
   assert.ok(/if \(need\.length\) \{\s*asking = need;[^}]*show\('ack'\);[^}]*return;\s*\}\s*doSave\(\);/.test(save), 'the save does not go out while the notice is up');
-  assert.ok(/\$\('sde-ack-ok'\)[\s\S]*?forms\[key\]\.ackHost = forms\[key\]\.host;[\s\S]*?doSave\(\);/.test(save), 'confirming records the address, then saves');
+  assert.ok(/\$\('sde-ack-ok'\)[\s\S]*?if \(xio\(forms\[key\]\)\) forms\[key\]\.ackOut = forms\[key\]\.out; else forms\[key\]\.ackHost = forms\[key\]\.host;[\s\S]*?doSave\(\);/.test(save), 'confirming records the address or the output, then saves');
   const back = save.slice(save.indexOf("$('sde-ack-back')"), save.indexOf("$('sde-ack-ok')"));
-  assert.ok(back.length > 20 && !/doSave|ackHost/.test(back), 'Go back saves nothing and confirms nothing');
+  assert.ok(back.length > 20 && !/doSave|ackHost|ackOut/.test(back), 'Go back saves nothing and confirms nothing');
   assert.strictEqual((WINDOW_SCRIPT.match(/doSave\(\)/g) || []).length, 3, 'only Save and the confirmation can save (plus the function itself)');
   assert.ok(/show\(asking \? 'ack' : 'main'\)/.test(WINDOW_SCRIPT), 'a status refresh does not take the notice away');
   const notice = WINDOW.slice(WINDOW.indexOf('data-view="ack"'), WINDOW.indexOf('data-view="main"'));
   ['Check the amps before you connect a machine', '120 V (USA, Canada)', 'contactor', 'electrician', 'rating plate'].forEach((t) => assert.ok(notice.indexOf(t) > 0, 'the notice says: ' + t));
+  ['The Wireless I/O board is for low voltage only', '5, 12 or 24 V', '0.8 A', 'Mains on the board destroys it', 'coil of a relay or contactor', 'jumper'].forEach((t) => assert.ok(notice.indexOf(t) > 0, 'the low-voltage notice says: ' + t));
 });
 
 test('the limit reminder is always under the address and never invents a number', () => {
@@ -2681,6 +2698,370 @@ test('find: marks a Shelly that is already used, and late answers from an old se
   assert.deepStrictEqual(scanOf(h).found, [], 'not counted');
   for (let i = 0; i < 10; i++) answerScan(h, { 50: { id: 'shelly1g3-aabbcc', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3' } });
   assert.deepStrictEqual(scanOf(h).found.map((x) => x.usedBy), [['dust']]);
+});
+
+/* ---------- the Wireless I/O board (ncWirelessIO) ---------- */
+
+// A device on the board: OUT2 (out 1), the low-voltage notice confirmed for it.
+const XIO = (extra) => Object.assign({}, CFG, { host: '', via: 'xio', out: 1, ackOut: 1 }, extra || {});
+const XIO_ONLY = (key, extra) => { K = key; return { version: 2, devices: { [key]: XIO(extra) } }; };
+let K = 'mist';   // the device the last XIO_ONLY set up: the one h.ask talks about
+
+test('Wireless I/O: settings: no Shelly address, no Shelly timer, the output kept to OUT1..OUT4', () => {
+  const s = (raw) => JSON.parse(JSON.stringify(boot(null).call('sanitize', raw, true, true, undefined, false, true)));
+  const x = s({ via: 'xio', host: '192.168.1.50', ackHost: '192.168.1.50', out: 3, ackOut: 3, watchdog: true });
+  assert.deepStrictEqual([x.via, x.host, x.ackHost, x.out, x.ackOut, x.watchdog], ['xio', '', '', 3, 3, false]);
+  assert.deepStrictEqual([s({ via: 'xio', out: 9 }).out, s({ via: 'xio', out: -4 }).out, s({ via: 'xio', out: 'two' }).out], [3, 0, 0]);
+  assert.deepStrictEqual([s({ via: 'zigbee', host: '10.0.0.7' }).via, s({ via: 'zigbee', host: '10.0.0.7' }).host], ['shelly', '10.0.0.7']);
+  assert.deepStrictEqual([s({ ackOut: 7 }).ackOut, s({ ackOut: null }).ackOut], [3, -1]);
+  // Set up only once the low-voltage notice was confirmed for this very output.
+  const h = boot(null);
+  assert.deepStrictEqual([{ via: 'xio', out: 1, ackOut: -1 }, { via: 'xio', out: 1, ackOut: 2 }, { via: 'xio', out: 1, ackOut: 1 }, { via: 'shelly', host: '' }].map((c) => h.call('isSet', c)), [false, false, true, false]);
+});
+
+test('Wireless I/O: settings saved by 0.9 and earlier load as a Shelly, unchanged', () => {
+  const h = boot(BOTH, { xio: true, key: K });
+  const all = h.ask().all;
+  assert.deepStrictEqual([all.devices.dust.settings.via, all.devices.dust.settings.host, all.devices.pump.settings.host], ['shelly', DUST, PUMP]);
+  job(h); h.advance(500); h.send('M3'); h.answer();
+  assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+  assert.deepStrictEqual(h.xio.sends, [], 'nothing is sent to the board');
+});
+
+test('Wireless I/O: mist coolant on OUT2 can follow the spindle too, and no Shelly is ever asked', () => {
+  const h = boot(XIO_ONLY('mist'), { xio: true, key: K });
+  job(h); h.advance(500);
+  h.send('M3 S18000');
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1'], 'sent with the start code');
+  h.advance(500);
+  let st = h.ask();
+  assert.deepStrictEqual([st.relay.output, st.relay.switching, st.relay.reachable, st.relay.error], [true, null, true, null]);
+  h.send('M5'); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1'], 'still on while the machine moves');
+  h.state.machineStatus = 'Idle'; h.state.jobStatus = 'completed';
+  h.advance(1500 + 5000 + 1000);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1', 'out 1 0'], 'off once at rest and after the delay');
+  assert.strictEqual(h.ask().relay.output, false);
+  assert.strictEqual(h.requests.length, 0, 'no Shelly request of any kind');
+  assert.deepStrictEqual(h.xio.outs, [0, 0, 0, 0]);
+});
+
+test('Wireless I/O: mist coolant on at M7, off at M9, and the start wait still dwells', () => {
+  const h = boot(XIO_ONLY('mist', { trigger: 'mist', offMode: 'now', offDelaySec: 0, startWaitSec: 2, out: 2, ackOut: 2 }), { xio: true, key: K });
+  job(h); h.advance(500);
+  assert.deepStrictEqual(h.send('M7'), ['G4 P2']);
+  assert.deepStrictEqual(h.xioSends(), ['out 2 1']);
+  h.advance(500);
+  h.send('M9'); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 2 1', 'out 2 0'], 'no waiting for the machine to rest');
+  assert.deepStrictEqual(h.send('M7', { laserMode: true }), [], 'never a dwell in laser mode');
+});
+
+test('Wireless I/O: air assist follows the laser only', () => {
+  const h = boot(XIO_ONLY('air', { trigger: 'laser', offMode: 'now', offDelaySec: 0, out: 3, ackOut: 3 }), { xio: true, key: K });
+  job(h); h.advance(500);
+  h.send('M3 S1000');
+  assert.deepStrictEqual(h.xioSends(), [], 'not in spindle mode');
+  h.send('M4 S1000', { laserMode: true }); h.advance(500);
+  h.send('M5', { laserMode: true }); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 3 1', 'out 3 0']);
+});
+
+test('Wireless I/O: nothing is switched until the low-voltage notice was confirmed for that output', () => {
+  const h = boot(XIO_ONLY('mist', { ackOut: -1 }), { xio: true, outputs: true, key: K });
+  job(h); h.advance(500);
+  h.send('M3'); h.advance(2000);
+  h.ask({ action: 'on' }); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), []);
+  assert.deepStrictEqual(Object.keys(h.outs), [], 'not listed as a switch in ncSender either');
+  // Another output picked: confirmed for OUT2, not for OUT3.
+  h.ask({ action: 'save', settings: XIO({ out: 2, ackOut: 1 }) });
+  h.send('M3'); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), []);
+  h.ask({ action: 'save', settings: XIO({ out: 2, ackOut: 2 }) });
+  h.send('M3'); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 2 1']);
+});
+
+test("Wireless I/O: the Pneumatic ATC's tool clamp output is never switched", () => {
+  const h = boot(XIO_ONLY('mist', { out: 0, ackOut: 0 }), { xio: true, key: K });
+  h.xio.dr = 1;                     // OUT1 is a drawbar
+  job(h); h.advance(500);
+  h.send('M3'); h.advance(10000);
+  h.ask({ action: 'on' }); h.ask({ action: 'off' }); h.advance(10000);
+  assert.deepStrictEqual(h.xioSends(), []);
+  const st = h.ask();
+  assert.ok(/OUT1 is the Pneumatic ATC's tool clamp/.test(st.relay.error), st.relay.error);
+  assert.strictEqual(st.relay.switching, null, 'refused at once, not tried again and again');
+  assert.deepStrictEqual(st.all.xio.drawbars, [0]);
+  assert.ok(h.notices.some((n) => /didn't switch on/.test(n.title) && /tool clamp/.test(n.details.Problem) && n.details['Wireless I/O'] === 'OUT1'));
+});
+
+test('Wireless I/O: an input edge line ("in 2 1") in between does not make the plugin forget the clamp or the outputs', () => {
+  const h = boot(XIO_ONLY('mist', { out: 0, ackOut: 0, enabled: false }), { xio: true, key: 'mist' });
+  h.xio.dr = 1; h.xio.outs[0] = 1; h.advance(500);
+  assert.strictEqual(h.ask().relay.output, true);
+  h.xio.message = 'in 2 1'; h.advance(500);
+  const st = h.ask();
+  assert.deepStrictEqual([st.relay.output, st.all.xio.drawbars], [true, [0]], 'still known from the last status');
+  h.ask({ action: 'off' }); h.ask({ action: 'on' }); h.advance(2000);
+  assert.deepStrictEqual(h.xioSends(), [], 'the clamp is still never switched');
+});
+
+test('Wireless I/O: a board that is not linked is told once, retried, and a guarded job is paused', () => {
+  const h = boot(XIO_ONLY('mist', { guard: true }), { xio: true, key: K });
+  h.xio.linked = false;
+  job(h); h.advance(500);
+  h.send('M3');
+  assert.deepStrictEqual(h.xioSends(), [], 'nothing sent to a board that is not there');
+  assert.strictEqual(h.notices.length, 1);
+  assert.ok(/isn't linked/.test(h.notices[0].details.Problem));
+  h.advance(3000); assert.deepStrictEqual(h.sent, []);
+  h.advance(3000); assert.deepStrictEqual(h.sent, ['!'], 'paused after the third try');
+  assert.ok(h.notices.some((n) => n.title === "Job paused: the mist coolant didn't switch on"));
+  // The board comes back: the next try switches it.
+  h.xio.linked = true; h.advance(3500);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1']);
+  assert.strictEqual(h.ask().relay.output, true);
+  assert.strictEqual(h.notices.filter((n) => /didn't switch/.test(n.title) && !/Job paused/.test(n.title)).length, 1, 'told once');
+});
+
+test('Wireless I/O: a switch the board never reports is sent again, then given up', () => {
+  const h = boot(XIO_ONLY('mist'), { xio: true, key: K });
+  h.xio.deaf = true;
+  job(h); h.advance(500);
+  h.send('M3');
+  h.advance(3500); assert.deepStrictEqual(h.xioSends(), ['out 1 1'], 'waits for the report first');
+  h.advance(4000); assert.deepStrictEqual(h.xioSends(), ['out 1 1', 'out 1 1'], 'then again');
+  assert.ok(/didn't report the switch/.test(h.ask().relay.error));
+  h.advance(200000);
+  const n = h.xioSends().length;
+  assert.strictEqual(n, 15, 'fifteen tries, then it gives up');
+  h.advance(30000); assert.strictEqual(h.xioSends().length, n);
+  const st = h.ask();
+  assert.deepStrictEqual([st.relay.switching], [null]);
+});
+
+test('Wireless I/O: on and straight off again: the off goes out at once, and no failure is reported', () => {
+  const h = boot(XIO_ONLY('mist', { enabled: false }), { xio: true, key: K });
+  h.xio.deaf = true;                 // the board has not reported the "on" yet
+  h.advance(500);
+  h.ask({ action: 'on' }); h.ask({ action: 'off' });
+  h.xio.deaf = false; h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1', 'out 1 0']);
+  h.advance(10000);
+  assert.deepStrictEqual([h.ask().relay.output, h.ask().relay.error, h.notices.length], [false, null, 0]);
+});
+
+test('Wireless I/O: switched on or off elsewhere shows here, and a guarded job pauses when it goes off', () => {
+  const h = boot(XIO_ONLY('mist', { guard: true, enabled: false }), { xio: true, outputs: true, key: K });
+  h.advance(500);
+  assert.deepStrictEqual(Object.keys(h.outs), ['mist']);
+  h.xio.outs[1] = 1; h.advance(500);
+  assert.strictEqual(h.ask().relay.output, true);
+  assert.deepStrictEqual(h.outCalls, ['mist=true'], 'the main-screen switch follows');
+  job(h); h.advance(500);
+  h.xio.outs[1] = 0; h.advance(500);
+  assert.deepStrictEqual(h.sent, ['!']);
+  assert.ok(h.notices.some((n) => n.title === 'Job paused: the mist coolant went off' && n.details['Wireless I/O'] === 'OUT2'));
+  assert.deepStrictEqual(h.xioSends(), [], 'nothing was switched from here');
+});
+
+test('Wireless I/O: the switch on the main screen switches the output; Check mode switches nothing', () => {
+  const h = boot(XIO_ONLY('air', { enabled: false }), { xio: true, outputs: true, key: K });
+  h.advance(500);
+  assert.notStrictEqual(h.flip('air', true), false);
+  h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1']);
+  h.flip('air', false); h.advance(500);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1', 'out 1 0']);
+  h.state.machineStatus = 'Check';
+  assert.strictEqual(h.flip('air', true), false);
+  h.advance(1000);
+  assert.deepStrictEqual(h.xioSends(), ['out 1 1', 'out 1 0']);
+});
+
+test('Wireless I/O: a job that starts with a device switched by hand off is caught, as with a Shelly', () => {
+  const h = boot(XIO_ONLY('air', { enabled: false, needed: 'pause' }), { xio: true, key: K });
+  h.advance(500); job(h); h.advance(1000);
+  assert.deepStrictEqual(h.sent, ['!']);
+  assert.ok(h.notices.some((n) => n.title === 'The air assist is off' && n.details['Wireless I/O'] === 'OUT2'));
+  assert.deepStrictEqual(h.xioSends(), [], 'never switched on by the check');
+});
+
+test('Wireless I/O: an older ncSender without the Wireless USB API says so and switches nothing', () => {
+  const h = boot(XIO_ONLY('mist'), { key: 'mist' });
+  job(h); h.advance(500);
+  h.send('M3'); h.advance(1000);
+  const st = h.ask();
+  assert.strictEqual(st.all.xio.available, false);
+  assert.ok(/Update ncSender/.test(st.relay.error), st.relay.error);
+  assert.strictEqual(h.requests.length, 0);
+});
+
+test('Wireless I/O: odd status lines from the board are read safely', () => {
+  const h = boot(XIO_ONLY('mist', { enabled: false }), { xio: true, key: K });
+  for (const msg of ['', 'garbage', 'out1=7', 'out1=1x', '$OK out 1 1', 'out11=1', 'status out1=1 dr=zz']) {
+    h.xio.message = msg; h.advance(500);
+    const r = h.ask().relay;
+    assert.strictEqual(r.output, msg === 'status out1=1 dr=zz' ? true : null, msg);
+  }
+  h.xio.present = false; h.advance(500);
+  assert.ok(/isn't linked/.test(h.ask().relay.error));
+});
+
+test('Wireless I/O: two devices on one output are refused; a Shelly and an output side by side are fine', () => {
+  const h = boot(null, { xio: true, key: 'mist' });
+  let st = h.ask({ action: 'save', settings: { mist: XIO({ trigger: 'mist' }), air: XIO({ trigger: 'laser' }) } });
+  assert.ok(/use the same Wireless I\/O output \(OUT2\)/.test(st.saveError), st.saveError);
+  st = h.ask({ action: 'save', settings: { dust: Object.assign({}, CFG), mist: Object.assign({}, CFG, { host: '192.168.1.52', trigger: 'mist', offMode: 'now' }) } });
+  assert.strictEqual(st.saveError, null);
+  for (let i = 0; i < 4; i++) { h.advance(500); h.answer(); }
+  assert.ok(h.ask().device, 'the mist Shelly said what it is');
+  // Moving the mist coolant from its Shelly to the board forgets what the Shelly said; the extractor stays on its Shelly.
+  st = h.ask({ action: 'save', settings: { dust: Object.assign({}, CFG), mist: XIO({ trigger: 'mist', offMode: 'now' }) } });
+  assert.strictEqual(st.saveError, null);
+  assert.deepStrictEqual([h.stored.devices.dust.via, h.stored.devices.mist.via, h.stored.devices.mist.out, h.stored.devices.mist.host], ['shelly', 'xio', 1, '']);
+  assert.strictEqual(h.ask().device, null);
+  h.advance(500);
+  assert.strictEqual(h.requests.filter((r) => r.url.indexOf('192.168.1.52') >= 0 && !r.answered).length, 0, 'the old Shelly is not asked any more');
+});
+
+test('Wireless I/O: only for the mist coolant and the air assist; the extractor and the pump stay on a Shelly', () => {
+  const h = boot({ version: 2, devices: { dust: XIO(), pump: XIO({ out: 2, ackOut: 2 }) } }, { xio: true });
+  const all = h.ask().all;
+  assert.deepStrictEqual([all.devices.dust.settings.via, all.devices.pump.settings.via], ['shelly', 'shelly'], 'old or edited settings can not put them there');
+  assert.deepStrictEqual(['dust', 'pump', 'mist', 'air'].map((k) => all.devices[k].canBoard), [false, false, true, true]);
+  h.ask({ action: 'save', settings: { dust: XIO() } });
+  assert.strictEqual(h.stored.devices.dust.via, 'shelly');
+  job(h); h.advance(500); h.send('M3'); h.ask({ action: 'on', device: 'pump' }); h.advance(2000);
+  assert.deepStrictEqual(h.xio.sends, [], 'nothing reaches the board for them');
+  assert.ok(/id="sde-via-row"/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')) && /\$\('sde-via-row'\)\.hidden = !d\.canBoard;/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')), 'the window only offers it where the plugin allows it');
+});
+
+test('Wireless I/O: hours of time: told once, nothing piles up, nothing is sent again and again', () => {
+  const h = boot(XIO_ONLY('air', { trigger: 'laser', offMode: 'now', offDelaySec: 1, guard: true }), { xio: true, key: 'air' });
+  h.xio.linked = false; job(h); h.advance(500);
+  h.send('M4 S500', { laserMode: true });
+  h.advance(3600 * 1000);
+  assert.strictEqual(h.notices.filter((n) => /^The air assist didn't switch on$/.test(n.title)).length, 1, 'told once in an hour');
+  assert.strictEqual(h.sent.filter((c) => c === '!').length, 1, 'paused once');
+  assert.deepStrictEqual(h.xioSends(), [], 'nothing sent to a board that is not there');
+  h.xio.linked = true; h.xio.deaf = true;
+  h.send('M5', { laserMode: true }); h.send('M4 S500', { laserMode: true });
+  h.advance(3600 * 1000);
+  assert.ok(h.xioSends().length <= 15, 'given up after fifteen tries: ' + h.xioSends().length);
+  h.xio.deaf = false; h.state.jobStatus = null; h.state.machineStatus = 'Idle';
+  const before = h.xioSends().length;
+  for (let i = 0; i < 100; i++) { h.ask({ action: i % 2 ? 'off' : 'on' }); h.advance(180000); }
+  assert.strictEqual(h.xioSends().length - before, 100, 'one line per switch, no more');
+  const st = h.ask();
+  assert.ok(st.recent.length <= 8 && st.all.journal.length <= 20, 'lists stay short');
+  assert.deepStrictEqual([st.relay.output, st.relay.error], [false, null]);
+});
+
+test('Wireless I/O: the meter for a shop screen lists a device on the board too', () => {
+  const h = boot(XIO_ONLY('mist', { trigger: 'mist', offMode: 'now', enabled: false }), { xio: true, key: K });
+  h.xio.outs[1] = 1; h.advance(500);
+  assert.deepStrictEqual(meterOf(h).devices, [{ key: 'mist', on: true, reach: true, busy: false, amps: null, watts: null, limit: null, load: null }]);
+});
+
+// ---- "Update now" in the window: runs the window's own update code against a fake ncSender ----------
+// The fetches answer at once (a synchronous stand-in for promises), so every step can be checked in order.
+function updWorld(html, P, closeId, opts) {
+  opts = opts || {};
+  const start = html.indexOf('// ---- Update this plugin from its own window');
+  const from = html.indexOf('(function () {', start), end = html.indexOf('\n  })();\n', from) + 8;
+  if (start < 0 || from < 0 || end < 8) throw new Error('update code not found in the window');
+  const code = html.slice(from, end);
+  const sync = (v, bad) => ({ then(a, b) { try { if (bad) return b ? sync(b(v)) : sync(v, true); const r = a ? a(v) : v; return r && r.then ? r : sync(r); } catch (e) { return sync(e, true); } }, catch(b) { return this.then(null, b); } });
+  const w = { calls: [], job: null, info: { hasUpdate: false, currentVersion: '1.0.0' }, updateAnswer: { status: 200, body: { success: true } }, stateDown: false, closed: 0, timers: [], intervals: [] };
+  const els = {};
+  // as in a page, textContent and innerHTML are one content: setting either replaces it
+  const elem = (id) => els[id] || (els[id] = { id, hidden: id === P + '-upd' || id === P + '-upd-list', _c: '', className: '', disabled: false, on: {},
+    get textContent() { return this._c.replace(/<[^>]*>/g, ''); }, set textContent(v) { this._c = String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;'); },
+    get innerHTML() { return this._c; }, set innerHTML(v) { this._c = String(v); },
+    addEventListener(t, f) { this.on[t] = f; }, click() { if (id === closeId) w.closed++; if (this.on.click) this.on.click(); } });
+  const res = (status, body) => ({ ok: status >= 200 && status < 300, status, json: () => body === undefined ? sync(new Error('no json'), true) : sync(body) });
+  const fetch = (url, o) => {
+    const m = (o && o.method) || 'GET'; w.calls.push(m + ' ' + url);
+    if (/\/check-update$/.test(url)) return sync(res(200, w.info));
+    if (/\/api\/server-state$/.test(url)) return w.stateDown ? sync(new Error('offline'), true) : sync(res(200, { jobLoaded: w.job ? { status: w.job } : null }));
+    if (/\/update$/.test(url) && m === 'POST') return sync(res(w.updateAnswer.status, w.updateAnswer.body));
+    return sync(res(404, {}));
+  };
+  const root = { querySelector: (sel) => elem(sel.slice(1)) };
+  const fn = new Function('root', 'document', 'fetch', 'setTimeout', 'setInterval', 'clearInterval', 'BASE', 'apiBase', 'PLUGIN_ID', code);
+  fn(root, { body: { contains: () => true } }, fetch, (f) => w.timers.push(f), (f) => { w.intervals.push(f); return 1; }, () => {}, 'http://nc', () => 'http://nc', opts.id || 'my.plugin');
+  w.el = elem; w.P = P;
+  w.open = () => { w.timers.splice(0).forEach((f) => f()); };   // the first check, 1.2 s after opening
+  w.later = () => { w.intervals.forEach((f) => f()); };         // the 30-minute re-check
+  w.text = () => elem(P + '-upd-text').textContent;
+  w.go = () => elem(P + '-upd-go').click();
+  w.updates = () => w.calls.filter((c) => /^POST .*\/update$/.test(c)).length;
+  return w;
+}
+const UPD_NEW = { hasUpdate: true, currentVersion: '1.0.0', latestVersion: '1.1.0', releaseNotes: "## What's Changed\n\n### New Features\n- **Update**: from the window.\n\n### Bug Fixes\n- **Text**: <b>no</b> markup.\n" };
+const UPD_CASES = [
+  ['no update: nothing is shown and nothing is installed', (w, ok) => {
+    w.open(); ok(w.el(w.P + '-upd').hidden === true, 'hidden'); w.go(); ok(w.updates() === 0, 'no update call');
+    ok(w.calls[0] === 'GET http://nc/api/plugins/my.plugin/check-update', 'asks ncSender for this plugin: ' + w.calls[0]);
+  }],
+  ['an update: the banner names both versions and opening the window installs nothing', (w, ok) => {
+    w.info = UPD_NEW; w.open();
+    ok(w.el(w.P + '-upd').hidden === false, 'shown');
+    ok(w.text() === 'Version 1.1.0 of this plugin is ready. You have 1.0.0. Your settings are kept.', w.text());
+    ok(w.updates() === 0 && w.calls.every((c) => /^GET /.test(c)), 'only questions are sent');
+  }],
+  ["What's new shows the release notes, with any markup in them shown as text", (w, ok) => {
+    w.info = UPD_NEW; w.open(); w.el(w.P + '-upd-notes').click();
+    const l = w.el(w.P + '-upd-list');
+    ok(l.hidden === false, 'list shown');
+    ok(l.innerHTML === '<h5>New Features</h5><li><b>Update</b>: from the window.</li><h5>Bug Fixes</h5><li><b>Text</b>: &lt;b&gt;no&lt;/b&gt; markup.</li>', l.innerHTML);
+    w.el(w.P + '-upd-notes').click(); ok(l.hidden === true, 'hidden again');
+  }],
+  ['a running or paused job blocks the update', (w, ok) => {
+    w.info = UPD_NEW; w.open();
+    ['running', 'paused'].forEach((j) => { w.job = j; w.go(); ok(w.text() === 'A job is running or paused. Update the plugin when the job has finished.', w.text()); });
+    ok(w.updates() === 0, 'no update call');
+    w.job = 'completed'; w.go(); ok(w.updates() === 1, 'a finished job does not block');
+  }],
+  ['if the job state cannot be read, nothing is updated', (w, ok) => {
+    w.info = UPD_NEW; w.open(); w.stateDown = true; w.go();
+    ok(w.updates() === 0, 'no update call'); ok(/Couldn't ask ncSender whether a job is running/.test(w.text()), w.text());
+  }],
+  ['a failed update is told, with what ncSender said, and can be tried again', (w, ok) => {
+    w.info = UPD_NEW; w.open(); w.updateAnswer = { status: 400, body: { error: 'download failed' } }; w.go();
+    ok(w.text() === 'The update did not work: download failed. Try again, or update under Settings > Plugins.', w.text());
+    ok(w.el(w.P + '-upd-go').textContent === 'Try again', 'button');
+    w.updateAnswer = { status: 500, body: undefined }; w.go(); ok(/ncSender answered 500/.test(w.text()), w.text());
+    w.updateAnswer = { status: 200, body: { success: true } }; w.go(); ok(w.updates() === 3 && /^Updated to 1.1.0\./.test(w.text()), w.text());
+  }],
+  ['after the update: reopen the window, the button closes it, and it is not installed twice', (w, ok) => {
+    w.info = UPD_NEW; w.open(); w.go();
+    ok(w.text() === 'Updated to 1.1.0. Close this window and open it again to use the new version.', w.text());
+    ok(w.el(w.P + '-upd-go').textContent === 'Close', 'button reads Close');
+    w.go(); ok(w.closed === 1 && w.updates() === 1, 'Close closes and does not update again');
+    const before = w.calls.length; w.later(); ok(w.calls.length === before, 'no more checks after the update');
+  }],
+  ['an update that appears later is found by the 30-minute check', (w, ok) => {
+    w.open(); ok(w.el(w.P + '-upd').hidden === true, 'nothing at first');
+    w.info = UPD_NEW; w.later(); ok(w.el(w.P + '-upd').hidden === false, 'shown later');
+  }],
+  ['nonsense from check-update is ignored', (w, ok) => {
+    w.info = UPD_NEW; w.open(); w.info = { hasUpdate: 'yes' }; w.later();
+    ok(w.text() === 'Version 1.1.0 of this plugin is ready. You have 1.0.0. Your settings are kept.', 'the last good answer stays');
+  }]
+];
+const UPD_HTML = require('fs').readFileSync(require('path').join(__dirname, '..', 'plugin', 'config.html'), 'utf8');
+UPD_CASES.forEach(([name, fn]) => test('update from the window: ' + name, () => fn(updWorld(UPD_HTML, 'sdu', 'sde-close'), (c, what) => { if (!c) throw new Error(what || 'condition is false'); })));
+test('update from the window: only Update now installs, and only after asking about the job', () => {
+  const code = UPD_HTML.slice(UPD_HTML.indexOf('// ---- Update this plugin from its own window'));
+  const posts = code.split("method: 'POST'").length - 1;
+  if (posts !== 1) throw new Error('one POST in the update code, found ' + posts);
+  const go = code.slice(code.indexOf("el('sdu-upd-go').addEventListener"));
+  if (!(go.indexOf('jobBusy()') >= 0 && go.indexOf('jobBusy()') < go.indexOf("/update'"))) throw new Error('the job is asked about before the update');
+  if (/window\.(confirm|alert)\(/.test(code)) throw new Error('no browser dialogs');
 });
 
 let failed = 0;

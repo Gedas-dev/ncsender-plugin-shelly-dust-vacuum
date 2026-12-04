@@ -60,6 +60,10 @@
  *    when the device is switched any other way, this file sends M64/M65 Pn
  *    itself so the switch shows it. The output is only a marker.
  *
+ * Mist coolant and air assist can run on Francis's Wireless I/O board
+ * (ncWirelessIO, low voltage only) instead of a Shelly: see "the Wireless I/O
+ * board" below. The dust extractor and the vacuum pump are always a Shelly.
+ *
  * onBeforeCommand only reads the commands. It returns them untouched and
  * never throws: a plugin that throws there stops the job.
  */
@@ -90,6 +94,9 @@ var TRIGGERS = {
 var MAX_START_WAIT = 10;       // seconds
 var NEAR_LIMIT = 0.8;          // from this share of the relay's limit on, the load counts as close to it
 var LOAD_HOLD_MS = 15000;      // ... once it has stayed there this long: a motor's start-up surge is over by then
+var XIO_NAME = 'xio';          // the Wireless I/O board, as ncSender's Wireless USB knows it
+var XIO_OUTPUTS = 4;           // OUT1..OUT4
+var XIO_CONFIRM_MS = 4000;     // the board reports its outputs about every 2 s: no report of the switch by then counts as a failed try
 var IDENTIFY_RETRY_MS = 60000; // how soon a Shelly that didn't say what it is is asked again
 
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
@@ -98,14 +105,18 @@ var KINDS = [
   { key: 'dust', name: 'dust extractor', title: 'Dust extractor', label: 'Dust Extractor', enabled: true, timer: true, trigger: 'spindle', offMode: 'rest' },
   { key: 'pump', name: 'vacuum pump', title: 'Vacuum pump', label: 'Vacuum Pump', enabled: false, timer: false, trigger: 'spindle', offMode: 'rest' },
   // These two follow their own codes, and go off with them rather than with the machine.
-  { key: 'mist', name: 'mist coolant', title: 'Mist coolant', label: 'Mist Coolant', enabled: true, timer: true, trigger: 'mist', offMode: 'now', wait: true },
-  { key: 'air', name: 'air assist', title: 'Air assist', label: 'Air Assist', enabled: true, timer: true, trigger: 'laser', offMode: 'now' }
+  // Both are low-voltage devices too (a mist pump, an air valve), so they can run on the Wireless I/O board instead.
+  { key: 'mist', name: 'mist coolant', title: 'Mist coolant', label: 'Mist Coolant', enabled: true, timer: true, trigger: 'mist', offMode: 'now', wait: true, board: true },
+  { key: 'air', name: 'air assist', title: 'Air assist', label: 'Air Assist', enabled: true, timer: true, trigger: 'laser', offMode: 'now', board: true }
 ];
 
 var DEFAULTS = {
   host: '', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1,
   watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0,
-  ackHost: ''   // the address the amps notice was confirmed for; a new address asks again
+  ackHost: '',  // the address the amps notice was confirmed for; a new address asks again
+  via: 'shelly',  // 'shelly' or 'xio': a Shelly relay, or an output of Francis's Wireless I/O board (ncWirelessIO)
+  out: 0,         // the Wireless I/O output, 0..3 (OUT1..OUT4 on the board)
+  ackOut: -1      // the output the low-voltage notice was confirmed for; -1 none
 };
 
 function newDevice(kind) {
@@ -117,6 +128,7 @@ function newDevice(kind) {
     autoByDefault: kind.enabled,
     canTimer: !!kind.timer,
     canWait: !!kind.wait,  // may add a dwell after its start code (mist coolant only)
+    canBoard: !!kind.board, // may run on the Wireless I/O board (mist coolant and air assist; the extractor and the pump are mains machines)
     preset: { trigger: kind.trigger || DEFAULTS.trigger, offMode: kind.offMode || DEFAULTS.offMode },
     cfg: null,
     // The relay as last heard from, and what is still to be sent to it.
@@ -136,6 +148,8 @@ function newDevice(kind) {
       armedAt: 0,          // when the watchdog timer was last set by this file; 0 when it isn't
       timer: null,         // the Shelly's own timer as last read: { startedAt, duration } or null
       lostSince: 0,        // when the Shelly first stopped answering; 0 while it answers
+      sentAt: 0,           // Wireless I/O: when the last switch was sent, waiting for the board to report it
+      sentOn: null,        // ... and which way it went
       // What the relay is, and what runs through it (a metering relay only).
       info: null,          // { model, app, id, name, ver, mac, gen } as the Shelly gave it, once it has
       infoBusy: false,
@@ -245,27 +259,38 @@ function clampInt(value, lo, hi, fallback) {
   return Math.min(hi, Math.max(lo, n));
 }
 
-function sanitize(raw, autoByDefault, canTimer, preset, canWait) {
+function sanitize(raw, autoByDefault, canTimer, preset, canWait, canBoard) {
   var src = raw && typeof raw === 'object' ? raw : {};
   var auto = autoByDefault === undefined ? DEFAULTS.enabled : !!autoByDefault;
   var first = preset || DEFAULTS;
+  // On the Wireless I/O board there is no Shelly: no address, so nothing Shelly-only (firmware, amps, the timer) applies.
+  var via = src.via === 'xio' && canBoard === true ? 'xio' : 'shelly';
   return {
-    host: cleanHost(src.host),
+    host: via === 'xio' ? '' : cleanHost(src.host),
     channel: clampInt(src.channel, 0, 7, DEFAULTS.channel),
     enabled: src.enabled === undefined ? auto : !!src.enabled,
     trigger: typeof src.trigger === 'string' && TRIGGERS.hasOwnProperty(src.trigger) ? src.trigger : first.trigger,
     offDelaySec: clampInt(src.offDelaySec, 0, 600, DEFAULTS.offDelaySec),
     notify: src.notify === undefined ? DEFAULTS.notify : !!src.notify,
     panelPin: clampInt(src.panelPin, -1, 15, DEFAULTS.panelPin),
-    watchdog: canTimer !== false && !!src.watchdog,
+    watchdog: canTimer !== false && via !== 'xio' && !!src.watchdog,
     guard: !!src.guard,
     needed: src.needed === 'warn' || src.needed === 'pause' ? src.needed : DEFAULTS.needed,
     offMode: src.offMode === 'rest' || src.offMode === 'now' ? src.offMode : first.offMode,
     startWaitSec: canWait === false ? 0 : clampInt(src.startWaitSec, 0, MAX_START_WAIT, DEFAULTS.startWaitSec),
     // Settings from before 0.7 have no such field: an address that was already in use counts as confirmed.
-    ackHost: typeof src.ackHost === 'string' ? cleanHost(src.ackHost) : cleanHost(src.host)
+    ackHost: via === 'xio' ? '' : (typeof src.ackHost === 'string' ? cleanHost(src.ackHost) : cleanHost(src.host)),
+    via: via,
+    out: clampInt(src.out, 0, XIO_OUTPUTS - 1, DEFAULTS.out),
+    ackOut: clampInt(src.ackOut, -1, XIO_OUTPUTS - 1, DEFAULTS.ackOut)
   };
 }
+
+/**
+ * Set up: a Shelly with an address, or a Wireless I/O output whose low-voltage notice was confirmed.
+ * Only a set-up device is ever switched, and only one that is set up is listed with ncSender.
+ */
+function isSet(s) { return !!s && (s.via === 'xio' ? s.ackOut === s.out : !!s.host); }
 
 /** Settings as saved: { devices: { dust: {...}, pump: {...} } }. Before 0.3 it was the dust extractor's alone. */
 function readSaved(saved) {
@@ -274,7 +299,7 @@ function readSaved(saved) {
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
     var raw = byKey ? byKey[d.key] : (d.key === 'dust' ? saved : null);
-    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer, d.preset, d.canWait);
+    out[d.key] = sanitize(raw, d.autoByDefault, d.canTimer, d.preset, d.canWait, d.canBoard);
   }
   return out;
 }
@@ -394,6 +419,11 @@ function note(d, on, why) {
   if (d.recent.length > MAX_RECENT) d.recent.length = MAX_RECENT;
 }
 
+/** Where a device is connected, for a notice: { Shelly: '192.168.1.50' } or { 'Wireless I/O': 'OUT2' }. */
+function where(d) {
+  return d.cfg.via === 'xio' ? { 'Wireless I/O': 'OUT' + (d.cfg.out + 1) } : { Shelly: d.cfg.host };
+}
+
 function warn(d, on, problem, s, wasOn) {
   log('Could not switch the ' + d.name + ' ' + (on ? 'on' : 'off') + ': ' + problem);
   // A Shelly that is unplugged can't be switched off, and doesn't need to be:
@@ -402,8 +432,10 @@ function warn(d, on, problem, s, wasOn) {
   var h = host();
   try {
     if (h && typeof h.showNotice === 'function') {
+      var details = where(d);
+      details.Problem = problem;
       h.showNotice('The ' + d.name + " didn't switch " + (on ? 'on' : 'off'),
-        'ncSender keeps trying for a minute or two.', { Problem: problem, Shelly: s.host });
+        'ncSender keeps trying for a minute or two.', details);
     }
   } catch (e) { }
 }
@@ -422,7 +454,7 @@ function setFromOutput(d, on) {
   try {
     load();
     // Not switched: ncSender puts its switch back. A Check-mode run switches nothing.
-    if (!d.cfg.host || machineIs(serverState(), 'check')) return false;
+    if (!isSet(d.cfg) || machineIs(serverState(), 'check')) return false;
     // ncSender takes the output to be as asked once this returns.
     d.out.shown = on;
     if (on) startDevice(d, 'Switch in ncSender');
@@ -442,7 +474,7 @@ function syncOutputs() {
   if (!api) return;
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
-    var wanted = !!(d.cfg && d.cfg.host);
+    var wanted = isSet(d.cfg);
     try {
       if (wanted && !d.out.registered) {
         d.out.registered = api.register({ id: d.key, name: d.label, onSet: setterFor(d) }) !== false;
@@ -493,7 +525,7 @@ function holdJob(d) {
 function trip(d, what, problem) {
   log(d.title + ' ' + what + (problem ? ': ' + problem : ''));
   if (!d.cfg.guard || d.watch.tripped) return;
-  var details = { Shelly: d.cfg.host };
+  var details = where(d);
   if (problem) details.Problem = problem;
   if (!holdJob(d)) {
     // No job running: nothing to pause, nothing to say. A job that is running and could
@@ -516,7 +548,7 @@ function startProblem(d, off, problem) {
   var title = off ? 'The ' + d.name + ' is off' : "Can't check the " + d.name;
   log('Job start: ' + title + (pause ? ' (job paused)' : ''));
   if (pause) note(d, false, 'Job paused: ' + (off ? 'it was off' : "it couldn't be checked"));
-  var details = { Shelly: d.cfg.host };
+  var details = where(d);
   if (problem) details.Problem = problem;
   tell(title, pause ? 'The job is paused. Switch it on, then resume.' : 'The job is running without it.', details);
 }
@@ -561,6 +593,7 @@ function switchRelay(d, on, why) {
 }
 
 function flush(d, now) {
+  if (d.cfg.via === 'xio') return xioFlush(d, now);
   var relay = d.relay;
   if (relay.busy || relay.target === null || now < relay.retryAt) return;
   var s = d.cfg;
@@ -616,6 +649,7 @@ function flush(d, now) {
 
 /** Read a relay's real state, so the window shows a switch made elsewhere (the Shelly app, a wall switch). */
 function poll(d, now) {
+  if (d.cfg.via === 'xio') return xioPoll(d, now);
   var relay = d.relay;
   var s = d.cfg;
   if (!s.host || !hasHttp() || relay.polling || relay.busy || relay.target !== null) return;
@@ -680,6 +714,161 @@ function poll(d, now) {
 
 /** False only when the Shelly last confirmed "off" and nothing has asked for "on" since. */
 function believedOn(d) { return d.relay.target === true || (d.relay.target === null && d.relay.known !== false); }
+
+/* ---------- the Wireless I/O board (ncWirelessIO) ---------- */
+
+/*
+ * Francis's ncWirelessIO board has four low-voltage outputs (5, 12 or 24 V, about 0.8 A each),
+ * reached through ncSender's Wireless USB (pluginContext.dongle). "out <n> <0|1>" switches one;
+ * the board reports every output about every 2 s in a status line ("... out0=1 out1=0 ... dr=1"),
+ * which ncSender keeps as the device's last message. Nothing here waits: the switch is sent,
+ * and the next status line that shows it confirms it. "dr=" lists the outputs the Pneumatic ATC
+ * uses as a drawbar (the tool clamp): those are never switched from here.
+ */
+function dongleApi() {
+  var h = host();
+  var g = h ? h.dongle : null;
+  return g && typeof g.send === 'function' && typeof g.getDevices === 'function' ? g : null;
+}
+
+/** The board as ncSender sees it: { linked, outs: { 0: true, ... }, drawbars: mask } or null when ncSender has no Wireless USB API. */
+function xioBoard() {
+  var api = dongleApi();
+  if (!api) return null;
+  var list = null;
+  try { list = api.getDevices(); } catch (e) { list = null; }
+  var board = { linked: false, outs: {}, drawbars: 0, seenMsAgo: null };
+  if (!list || typeof list.length !== 'number') return board;
+  for (var i = 0; i < list.length; i++) {
+    var dev = list[i];
+    if (!dev || String(dev.name || '').toLowerCase() !== XIO_NAME) continue;
+    board.linked = dev.connected === true;
+    board.seenMsAgo = typeof dev.lastSeenMs === 'number' && dev.lastSeenMs >= 0 ? dev.lastSeenMs : null;
+    var text = typeof dev.lastMessage === 'string' ? dev.lastMessage.slice(0, 400) : '';
+    var re = /(^|\s)out(\d)=([01])(?=\s|$)/g, m, outs = {}, any = false;
+    while ((m = re.exec(text)) !== null) {
+      var n = parseInt(m[2], 10);
+      if (n < XIO_OUTPUTS) { outs[n] = m[3] === '1'; any = true; }
+    }
+    // ncSender keeps only the board's last line, and an input edge ("in 2 1") has none of this:
+    // what the last status said is kept until the next one.
+    if (any) xioSeen.outs = outs;
+    var dr = /(^|\s)dr=([0-9a-fA-F]{1,2})(?=\s|$)/.exec(text);
+    if (dr) xioSeen.drawbars = parseInt(dr[2], 16) & 15;
+    board.outs = xioSeen.outs;
+    board.drawbars = xioSeen.drawbars;
+    break;
+  }
+  return board;
+}
+
+/** The board's last status: its outputs, and which of them are a drawbar (the tool clamp). Kept between lines without them. */
+var xioSeen = { outs: {}, drawbars: 0 };
+
+/** Why this output can't be switched from here, or null. */
+function xioProblem(board, n) {
+  if (!board) return "This ncSender can't switch the Wireless I/O board from a plugin. Update ncSender.";
+  if (board.drawbars & (1 << n)) return 'OUT' + (n + 1) + " is the Pneumatic ATC's tool clamp. Pick another output.";
+  if (!board.linked) return "The Wireless I/O board isn't linked to ncSender. Check that it has power and is paired with the Wireless USB.";
+  return null;
+}
+
+function xioFlush(d, now) {
+  var relay = d.relay;
+  var s = d.cfg;
+  if (relay.target === null || now < relay.retryAt) return;
+  if (!isSet(s)) { relay.target = null; return; }
+  var on = relay.target;
+  var board = xioBoard();
+  // Asked for the opposite while the last switch was on its way: send that now, it is what matters.
+  if (relay.busy && relay.sentOn !== on) relay.busy = false;
+  // Sent already: confirmed by the board's next status, or a failed try once it is overdue.
+  if (relay.busy) {
+    if (board && board.outs[s.out] === on && board.linked) {
+      relay.busy = false;
+      relay.output = on; relay.known = on; relay.reachable = true; relay.error = null; relay.lostSince = 0;
+      relay.target = null;
+      return;
+    }
+    if (now - relay.sentAt < XIO_CONFIRM_MS) return;
+    relay.busy = false;
+    xioFailed(d, on, xioProblem(board, s.out) || "The Wireless I/O board didn't report the switch.");
+    return;
+  }
+  var problem = xioProblem(board, s.out);
+  // The tool clamp is never touched, not even once: no retries either.
+  if (board && board.drawbars & (1 << s.out)) { relay.target = null; relay.error = problem; if (on) { d.panel.want = false; d.watch.expect = false; } warn(d, on, problem, s, relay.known === true); return; }
+  if (problem) { xioFailed(d, on, problem); return; }
+  try { dongleApi().send(XIO_NAME, 'out ' + s.out + ' ' + (on ? 1 : 0)); }
+  catch (e) { xioFailed(d, on, "ncSender couldn't send the switch to the Wireless I/O board."); return; }
+  relay.epoch++;
+  relay.busy = true;
+  relay.sentAt = now;
+  relay.sentOn = on;
+}
+
+/** One try failed: told once, retried, a guarded job paused after a few, given up in the end (as for a Shelly). */
+function xioFailed(d, on, problem) {
+  var relay = d.relay;
+  var s = d.cfg;
+  var wasOn = relay.known === true;
+  relay.error = problem;
+  relay.reachable = /isn't linked|can't switch/.test(problem) ? false : relay.reachable;
+  relay.attempts++;
+  if (!relay.notified) { relay.notified = true; warn(d, on, problem, s, wasOn); }
+  if (on && relay.attempts === GUARD_ATTEMPTS) trip(d, "didn't switch on", problem);
+  if (relay.attempts >= MAX_ATTEMPTS) {
+    relay.target = null;
+    if (on) { d.panel.want = false; d.watch.expect = false; }
+    log('Gave up switching the ' + d.name + ' ' + (on ? 'on' : 'off'));
+  } else relay.retryAt = Date.now() + RETRY_MS;
+}
+
+/** Read the output's real state from the board's last status: a switch made elsewhere shows here too. */
+function xioPoll(d, now) {
+  var relay = d.relay;
+  var s = d.cfg;
+  if (!isSet(s) || relay.busy || relay.target !== null) return;
+  relay.lastPollAt = now;
+  var board = xioBoard();
+  var problem = xioProblem(board, s.out);
+  var linked = !!(board && board.linked);
+  // The tool clamp's output is still read and shown, but stays an error: it is never switched from here.
+  if (!linked || !board.outs.hasOwnProperty(s.out)) {
+    relay.reachable = linked ? relay.reachable : false;
+    relay.error = problem;
+    relay.output = null;
+    if (!linked && !relay.lostSince) relay.lostSince = now;
+    if (problem && d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
+    return;
+  }
+  var out = board.outs[s.out];
+  var before = relay.known;
+  relay.reachable = true;
+  relay.error = problem;
+  relay.lostSince = 0;
+  relay.output = out;
+  relay.known = out;
+  d.panel.want = out;
+  var check = d.watch.checkAt;
+  d.watch.checkAt = 0;
+  if (out) {
+    if (before !== true) d.watch.tripped = false;
+    d.watch.expect = true;
+    return;
+  }
+  if (d.watch.expect) { d.watch.expect = false; trip(d, 'went off'); }
+  if (check) startProblem(d, true);
+}
+
+/** For the window: whether this ncSender can reach the board, and what the board reports. */
+function xioStatus() {
+  var b = xioBoard();
+  if (!b) return { available: false, linked: false, outs: {}, drawbars: [] };
+  var dr = [];
+  for (var n = 0; n < XIO_OUTPUTS; n++) if (b.drawbars & (1 << n)) dr.push(n);
+  return { available: true, linked: b.linked, outs: b.outs, drawbars: dr };
+}
 
 /* ---------- what the relay can carry ---------- */
 
@@ -853,7 +1042,7 @@ function machineIs(st, name) {
 }
 
 /** The trigger a device follows right now, or null when it is only switched by hand. */
-function triggerOf(d) { return d.cfg.host && d.cfg.enabled ? TRIGGERS[d.cfg.trigger] : null; }
+function triggerOf(d) { return isSet(d.cfg) && d.cfg.enabled ? TRIGGERS[d.cfg.trigger] : null; }
 
 function inspect(commands, context) {
   load();
@@ -861,7 +1050,7 @@ function inspect(commands, context) {
   // The devices that care about commands at all: most setups, most lines, none or one.
   var watching = [];
   for (var w = 0; w < devices.length; w++) {
-    if (devices[w].cfg.host && (triggerOf(devices[w]) || devices[w].cfg.panelPin >= 0)) watching.push(devices[w]);
+    if (isSet(devices[w].cfg) && (triggerOf(devices[w]) || devices[w].cfg.panelPin >= 0)) watching.push(devices[w]);
   }
   if (!watching.length) return;
   for (var i = 0; i < commands.length; i++) {
@@ -946,7 +1135,7 @@ function inspect(commands, context) {
 function syncPanel(d, now, st) {
   var s = d.cfg;
   var panel = d.panel;
-  if (s.panelPin < 0 || !s.host || panel.want === null || panel.want === panel.shown) return;
+  if (s.panelPin < 0 || !isSet(s) || panel.want === null || panel.want === panel.shown) return;
   // ncSender starts with every output off: nothing to say.
   if (panel.shown === null && panel.want === false) { panel.shown = false; return; }
   var h = host();
@@ -990,11 +1179,11 @@ function tick() {
         // A controller that has just connected shows every output as off.
         if (connected && !machine.lastConnected) d.panel.shown = null;
         // A device switched by hand that the job needs: look before the cutting starts.
-        if (s.host && !s.enabled && s.needed !== 'no' && job === 'running' && !wasActive && status.indexOf('check') !== 0) {
+        if (isSet(s) && !s.enabled && s.needed !== 'no' && job === 'running' && !wasActive && status.indexOf('check') !== 0) {
           d.watch.checkAt = now;
           d.relay.lastPollAt = 0;
         }
-        if (!s.enabled || !s.host) continue;
+        if (!s.enabled || !isSet(s)) continue;
         if (s.trigger === 'job') {
           if (active && !wasActive && status.indexOf('check') !== 0) startDevice(d, 'Job started');
           if (!active && wasActive) stopDevice(d, 'Job ended');
@@ -1388,8 +1577,8 @@ function saveSettings(raw) {
     d = devices[i];
     var given = src[d.key] && typeof src[d.key] === 'object' ? src[d.key] : d.cfg;
     var typed = given.host !== undefined && given.host !== null ? String(given.host).trim() : '';
-    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer, d.preset, d.canWait);
-    if (typed && !next[d.key].host) return d.title + ": that isn't an IP address or host name.";
+    next[d.key] = sanitize(given, d.autoByDefault, d.canTimer, d.preset, d.canWait, d.canBoard);
+    if (typed && next[d.key].via === 'shelly' && !next[d.key].host) return d.title + ": that isn't an IP address or host name.";
   }
   // Two devices on one relay, or on one switch, would fight over it.
   for (i = 0; i < devices.length; i++) {
@@ -1397,6 +1586,9 @@ function saveSettings(raw) {
       var a = next[devices[i].key], b = next[devices[j].key];
       if (a.host && a.host.toLowerCase() === b.host.toLowerCase() && a.channel === b.channel) {
         return devices[i].title + ' and ' + devices[j].title.toLowerCase() + ' use the same Shelly relay. Give each its own Shelly, or its own relay channel.';
+      }
+      if (a.via === 'xio' && b.via === 'xio' && a.out === b.out) {
+        return devices[i].title + ' and ' + devices[j].title.toLowerCase() + ' use the same Wireless I/O output (OUT' + (a.out + 1) + '). Give each its own output.';
       }
       if (a.panelPin >= 0 && a.panelPin === b.panelPin) {
         return devices[i].title + ' and ' + devices[j].title.toLowerCase() + ' use the same output (P' + a.panelPin + ') for their switch. Pick another output for one of them.';
@@ -1410,7 +1602,7 @@ function saveSettings(raw) {
     d = devices[i];
     var old = d.cfg;
     var cfg = next[d.key];
-    var moved = old.host !== cfg.host || old.channel !== cfg.channel;
+    var moved = old.host !== cfg.host || old.channel !== cfg.channel || old.via !== cfg.via || old.out !== cfg.out || isSet(old) !== isSet(cfg);
     var repinned = old.panelPin !== cfg.panelPin;
     d.cfg = cfg;
     if (moved) {
@@ -1424,6 +1616,7 @@ function saveSettings(raw) {
       d.relay.armedAt = 0;
       d.relay.timer = null;
       d.relay.lostSince = 0;
+      d.relay.sentAt = 0;
       // Another address is another relay: what it is and what it carries are asked again.
       d.relay.info = null; d.relay.infoAt = 0; d.relay.limit = null;
       d.relay.powerOn = null; d.relay.powerOnAt = 0;
@@ -1474,6 +1667,7 @@ function statusOf(d, now) {
     load: d.relay.load,
     canTimer: d.canTimer,
     canWait: d.canWait,
+    canBoard: d.canBoard,
     output: { registered: d.out.registered, name: d.label, command: outputCommand(d) },
     watchdog: {
       sec: WATCHDOG_SEC,
@@ -1489,7 +1683,7 @@ function statusOf(d, now) {
 
 function status(saveError) {
   var now = Date.now();
-  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal, scan: scanStatus() };
+  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal, scan: scanStatus(), xio: xioStatus() };
   for (var i = 0; i < devices.length; i++) {
     out.order.push(devices[i].key);
     out.devices[devices[i].key] = statusOf(devices[i], now);
@@ -1509,7 +1703,7 @@ function meter() {
   var list = [];
   for (var i = 0; i < devices.length; i++) {
     var d = devices[i];
-    if (!d.cfg.host) continue;
+    if (!isSet(d.cfg)) continue;
     var r = d.relay;
     list.push({
       key: d.key,
@@ -1536,10 +1730,10 @@ function onRequest(req) {
     case 'test': if (d) testDevice(d, req.host); break;
     case 'scan': scanStart(req.network, Date.now()); break;
     case 'on':
-      if (d && d.cfg.host) startDevice(d, 'Switched on by hand');
+      if (d && isSet(d.cfg)) startDevice(d, 'Switched on by hand');
       break;
     case 'off':
-      if (d && d.cfg.host) stopNow(d, 'Switched off by hand');
+      if (d && isSet(d.cfg)) stopNow(d, 'Switched off by hand');
       break;
     // The Devices page: it asks for 'devices' while it is open, which looks for updates now and then.
     case 'devices':
@@ -1559,4 +1753,4 @@ if (typeof pluginContext !== 'undefined' && pluginContext && typeof pluginContex
   }, TICK_MS);
 }
 
-export { buildInitialConfig, onBeforeCommand, onRequest, tick, mCodes, pinCommand, cleanHost, sanitize, readSaved };
+export { buildInitialConfig, onBeforeCommand, onRequest, tick, mCodes, pinCommand, cleanHost, sanitize, readSaved, isSet };
