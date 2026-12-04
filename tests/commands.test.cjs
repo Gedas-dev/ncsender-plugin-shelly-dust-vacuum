@@ -2326,7 +2326,7 @@ test('the pictures always move, and only the state card says whether a device ru
 test('Close is a big button at the top right, as in every plugin, and is there on every view', () => {
   const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
-  assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => (/data-page="(\w+)"/.exec(b) || /id="([\w-]+)"/.exec(b))[1]), ['settings', 'devices', 'sde-close'], 'the name, then Settings | Devices, then Close');
+  assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => (/data-page="(\w+)"/.exec(b) || /id="([\w-]+)"/.exec(b))[1]), ['sde-sum', 'settings', 'devices', 'sde-close'], 'the name and its status line, then Settings | Devices, then Close');
   assert.ok(/class="sde-btn sde-close"/.test(head) && !/sde-close" [^>]*hidden/.test(head), 'a full button, never hidden');
   assert.ok(/\.sde-btn\.sde-close \{[^}]*min-height: 44px/.test(WINDOW_STYLE), 'big enough to hit');
   assert.ok(foot.indexOf('id="sde-save"') > 0 && foot.indexOf('id="sde-close"') < 0, 'Save stays at the bottom');
@@ -2605,6 +2605,82 @@ test('devices page: an update is only asked for from "Update now", after the con
   assert.ok(!/ask\(/.test(go), 'Update only opens the confirmation');
   assert.ok(/Its relay stays off\. Do not start a job until it is back\./.test(WINDOW_SCRIPT), 'the confirmation says what happens');
   assert.ok(/<button type="button" role="tab" data-page="devices"/.test(WINDOW), 'the Devices page is reached from the top');
+});
+
+/* ---------- Find: Shellys on the network ---------- */
+
+// Answer every /shelly question: a Shelly at the given last numbers, nothing elsewhere.
+function answerScan(h, shellys) {
+  h.requests.filter((r) => !r.answered && /\/shelly$/.test(r.url)).forEach((r) => {
+    r.answered = true;
+    const n = +/\.(\d+)\/shelly$/.exec(r.url)[1];
+    const body = shellys[n];
+    r.done(body === undefined ? { ok: false, status: 0, body: '', error: 'Connection refused' } : { ok: true, status: 200, body: typeof body === 'string' ? body : JSON.stringify(body), error: null });
+  });
+}
+const scanOf = (h) => h.ask().all.scan;
+
+test('find: asks every address of the network once, at most 48 at a time, and lists the Shellys', () => {
+  const h = boot(null);
+  h.ask({ action: 'scan', network: '192.168.7' });
+  let asked = h.requests.filter((r) => /\/shelly$/.test(r.url));
+  assert.strictEqual(asked.length, 48, 'no more than 48 out at once');
+  const shellys = { 20: { id: 'shelly1g3-1', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3', name: 'Dust', auth_en: false }, 33: { type: 'SHSW-1', mac: 'AA' },
+    40: { id: 'p', model: 'S3PL-30116EU', gen: 3, app: 'PlugPMG3' }, 41: { id: 'q', model: 'SNPL-00112UK', gen: 2, app: 'PlusPlugUK', auth_en: true }, 90: '<html>router</html>', 91: '{"gen":"x"}' };
+  for (let i = 0; i < 10; i++) answerScan(h, shellys);
+  asked = h.requests.filter((r) => /\/shelly$/.test(r.url)).map((r) => r.url);
+  assert.strictEqual(asked.length, 254, 'every address from .1 to .254');
+  assert.strictEqual(new Set(asked).size, 254, 'each once');
+  assert.ok(asked.every((u) => /^http:\/\/192\.168\.7\.\d+\/shelly$/.test(u)));
+  const sc = scanOf(h);
+  assert.strictEqual(sc.running, false);
+  assert.deepStrictEqual(sc.found.map((x) => [x.ip, x.supported, x.meterOnly, x.auth, x.plug]),
+    JSON.parse(JSON.stringify([['192.168.7.20', true, false, false, false], ['192.168.7.33', false, false, false, false], ['192.168.7.40', true, true, false, false], ['192.168.7.41', true, false, true, true]])), JSON.stringify(sc.found));
+  assert.strictEqual(sc.found[0].name, 'Dust');
+  assert.deepStrictEqual(h.sets(), [], 'nothing switched');
+  assert.strictEqual(h.requests.filter((r) => !/\/shelly$/.test(r.url)).length, 0, 'nothing else asked');
+});
+
+test('find: only home networks, and nothing at all from nonsense', () => {
+  for (const bad of ['8.8.8', '1.2.3', '172.32.0', '192.169.1', '256.1.1', '192.168', 'abc', '', null, 5, ['192.168.1'], '192.168.1.5; rm', '192.168.001.1x']) {
+    const h = boot(null);
+    h.ask({ action: 'scan', network: bad });
+    assert.strictEqual(h.requests.length, 0, String(bad));
+    assert.ok(/home network/.test(scanOf(h).error), String(bad));
+  }
+  for (const good of ['10.0.0', '172.16.5', '172.31.9.4', ' 192.168.3.55 ']) {
+    const h = boot(null);
+    h.ask({ action: 'scan', network: good });
+    assert.strictEqual(h.requests.length, 48, good);
+  }
+});
+
+test('find: a second Search while one runs starts nothing new; a host that never answers does not hold it up', () => {
+  const h = boot(null);
+  h.ask({ action: 'scan', network: '192.168.7' });
+  h.ask({ action: 'scan', network: '192.168.8' });
+  assert.ok(h.requests.every((r) => /192\.168\.7\./.test(r.url)), 'still the first search');
+  // nothing answers at all: the plugin gives each up after 6 s
+  for (let t = 0; t < 60; t++) h.advance(1000);
+  const sc = scanOf(h);
+  assert.strictEqual(sc.running, false, 'finished without any answer');
+  assert.strictEqual(sc.done, 254);
+  assert.deepStrictEqual(sc.found, []);
+  h.ask({ action: 'scan', network: '192.168.8' });
+  assert.ok(h.requests.some((r) => /192\.168\.8\./.test(r.url)), 'then a new one can start');
+});
+
+test('find: marks a Shelly that is already used, and late answers from an old search are ignored', () => {
+  const h = boot(CFG);
+  h.ask({ action: 'scan', network: '192.168.1' });
+  const old = h.requests.filter((r) => /\/shelly$/.test(r.url));
+  for (let t = 0; t < 60; t++) h.advance(1000);
+  h.ask({ action: 'scan', network: '192.168.1' });
+  // an answer to the first search arrives now
+  old[0].done({ ok: true, status: 200, body: JSON.stringify({ id: 'x', model: 'S3SW-001X16EU', gen: 3 }), error: null });
+  assert.deepStrictEqual(scanOf(h).found, [], 'not counted');
+  for (let i = 0; i < 10; i++) answerScan(h, { 50: { id: 'shelly1g3-aabbcc', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3' } });
+  assert.deepStrictEqual(scanOf(h).found.map((x) => x.usedBy), [['dust']]);
 });
 
 let failed = 0;

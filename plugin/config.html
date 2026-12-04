@@ -182,6 +182,23 @@
   /* The top bar, the same in every plugin: the name on the left, the page switch and a big Close on the right. */
   #sde-root .sde-head { justify-content: flex-start; background: var(--sde-muted); }
   #sde-root .sde-wintitle { flex: 1; min-width: 0; font-size: 1.15rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Status summary in the top bar, Find, and the first-run guide */
+  #sde-root .sde-sum { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 40%; padding: 7px 12px; border-radius: 999px; border: 1px solid var(--sde-border); background: transparent; color: var(--sde-text); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; box-shadow: none; }
+  #sde-root .sde-sum span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #sde-root .sde-sum[hidden] { display: none; }
+  #sde-root .sde-dot.warn { background: #e0a030; }
+  #sde-root .sde-sum.warn { border-color: #e0a030; } #sde-root .sde-sum.bad { border-color: var(--sde-bad); }
+  #sde-root .sde-find { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid var(--sde-border); border-radius: 10px; }
+  #sde-root .sde-find[hidden], #sde-root .sde-guide[hidden] { display: none; }
+  #sde-root .sde-net { max-width: 9em; }
+  #sde-root .sde-found { display: flex; flex-direction: column; gap: 6px; }
+  #sde-root .sde-fd { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--sde-muted); }
+  #sde-root .sde-fd span { flex: 1; min-width: 0; font-size: .85rem; line-height: 1.35; }
+  #sde-root .sde-fd small { display: block; color: var(--sde-text2); }
+  #sde-root .sde-fd .sde-btn { padding: 7px 12px; }
+  #sde-root .sde-guide { border-left: 4px solid var(--sde-accent); padding: 4px 0 6px 12px; margin-bottom: 6px; }
+  #sde-root .sde-steps { margin: 6px 0 10px; padding-left: 1.3em; font-size: .9rem; line-height: 1.6; }
+  #sde-root .sde-steps li.done { color: var(--sde-text2); text-decoration: line-through; }
   #sde-root .sde-foot[hidden] { display: none; }
   @media (max-width: 560px) { #sde-root .sde-head { flex-wrap: wrap; } #sde-root .sde-wintitle { flex-basis: 100%; } #sde-root .sde-pages { flex: 1; } #sde-root .sde-pages button { flex: 1; justify-content: center; } }
   #sde-root .sde-btn.sde-close { min-height: 44px; padding: 0 22px; font-size: .95rem; }
@@ -266,6 +283,7 @@
 <div class="sde" id="sde-root">
   <div class="sde-head">
     <span class="sde-title sde-wintitle">Shelly Dust &amp; Vacuum</span>
+    <button class="sde-sum" id="sde-sum" type="button" hidden><span class="sde-dot" id="sde-sum-dot"></span><span id="sde-sum-text"></span></button>
     <div class="sde-pages" id="sde-pages" role="tablist" hidden>
       <button type="button" role="tab" data-page="settings" aria-selected="true">Settings</button>
       <button type="button" role="tab" data-page="devices" aria-selected="false">Devices<span class="sde-pill" id="sde-pages-pill" hidden></span></button>
@@ -359,10 +377,29 @@
      <div class="sde-cards">
 
       <div class="sde-card">
+        <div class="sde-guide" id="sde-guide" hidden>
+          <b id="sde-guide-title">Set up the dust extractor</b>
+          <ol class="sde-steps">
+            <li id="sde-g1"><b>Find</b> your Shelly on the network, or type its address.</li>
+            <li id="sde-g2"><b>Test</b> it: the plugin asks the Shelly what it is.</li>
+            <li id="sde-g3"><b>Save</b>. Then switch it On and Off here to check.</li>
+          </ol>
+          <button class="sde-btn" id="sde-guide-find" type="button">Find my Shelly</button>
+        </div>
         <label class="sde-field" for="sde-host" id="sde-host-label">Shelly address</label>
         <div class="sde-line">
           <input class="sde-input" id="sde-host" placeholder="192.168.1.50" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+          <button class="sde-btn sec" id="sde-find" type="button">Find</button>
           <button class="sde-btn sec" id="sde-test" type="button">Test</button>
+        </div>
+        <div class="sde-find" id="sde-find-box" hidden>
+          <div class="sde-line">
+            <label class="sde-hint" for="sde-net">Network</label>
+            <input class="sde-input sde-net" id="sde-net" placeholder="192.168.1" autocomplete="off" spellcheck="false" inputmode="decimal">
+            <button class="sde-btn" id="sde-scan" type="button">Search</button>
+          </div>
+          <span class="sde-hint" id="sde-scan-out"></span>
+          <div class="sde-found" id="sde-found"></div>
         </div>
         <span class="sde-hint" id="sde-test-out"></span>
         <span class="sde-limit" id="sde-limit"></span>
@@ -841,12 +878,90 @@
     }).join(''));
   }
 
+  /* ---------- the status summary in the top bar ---------- */
+
+  // One line for the whole window: all fine, or the first thing that needs attention, which a click goes to.
+  function summary() {
+    var set = st.order.filter(function (k) { return !!st.devices[k].settings.host; });
+    if (!set.length) return { kind: 'warn', text: 'Not set up yet', key: st.order[0], page: 'settings' };
+    for (var i = 0; i < set.length; i++) {
+      var d = st.devices[set[i]], r = d.relay;
+      if (r.reachable === false) return { kind: 'bad', text: d.title + ": can't reach the Shelly", key: set[i], page: 'settings' };
+      if (r.faults && r.faults.length) return { kind: 'bad', text: d.title + ': the Shelly reports a fault', key: set[i], page: 'settings' };
+      if (r.load === 'over') return { kind: 'bad', text: d.title + ': over its amps', key: set[i], page: 'settings' };
+    }
+    for (var j = 0; j < set.length; j++) {
+      var f = st.devices[set[j]].firmware;
+      if (f && f.latest && !f.updating) return { kind: '', text: 'Firmware update for the ' + st.devices[set[j]].title.toLowerCase(), key: set[j], page: 'devices' };
+    }
+    return { kind: 'ok', text: set.length === 1 ? 'All good' : 'All ' + set.length + ' Shellys answer', key: null, page: null };
+  }
+  var sumGo = null;
+  function renderSummary() {
+    var m = summary();
+    sumGo = m;
+    $('sde-sum').hidden = false;
+    cls($('sde-sum'), 'sde-sum' + (m.kind === 'bad' || m.kind === 'warn' ? ' ' + m.kind : ''));
+    cls($('sde-sum-dot'), 'sde-dot' + (m.kind === 'ok' ? ' on' : m.kind === 'bad' ? ' bad' : m.kind === 'warn' ? ' warn' : ' busy'));
+    text($('sde-sum-text'), m.text);
+    $('sde-sum').title = m.key ? 'Go there' : '';
+  }
+
+  /* ---------- finding Shellys, and the first-run guide ---------- */
+
+  var findOpen = false;
+  // The network to search: this page's own address when it is one, else a Shelly already set up, else the last search.
+  function guessNetwork() {
+    var hosts = [location.hostname].concat(st ? st.order.map(function (k) { return st.devices[k].settings.host; }) : []);
+    if (st && st.scan && st.scan.prefix) hosts.unshift(st.scan.prefix + '.1');
+    for (var i = 0; i < hosts.length; i++) {
+      var m = /^(10|172|192)\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/.exec(hosts[i] || '');
+      if (m && (m[1] !== '192' || m[2] === '168') && (m[1] !== '172' || (+m[2] >= 16 && +m[2] <= 31))) return m[1] + '.' + m[2] + '.' + m[3];
+    }
+    return '192.168.1';
+  }
+  function renderFind() {
+    $('sde-find-box').hidden = !findOpen;
+    var sc = st.scan || {};
+    if (findOpen && !$('sde-net').value) $('sde-net').value = guessNetwork();
+    $('sde-scan').disabled = !!sc.running;
+    text($('sde-scan'), sc.running ? 'Searching…' : 'Search');
+    var out = sc.error ? sc.error : sc.running ? 'Asking every address on ' + sc.prefix + '.x … ' + Math.round(100 * sc.done / Math.max(1, sc.total)) + '%' :
+      sc.prefix ? (sc.found.length ? 'Found ' + sc.found.length + ' Shelly' + (sc.found.length === 1 ? '' : 's') + ' on ' + sc.prefix + '.x.' : 'No Shelly answered on ' + sc.prefix + '.x. Check it is powered and on the same network, or try another network.') :
+      'Searches your network for Shellys. Nothing is switched.';
+    cls($('sde-scan-out'), 'sde-hint' + (sc.error ? ' bad' : ''));
+    text($('sde-scan-out'), out);
+    html($('sde-found'), (sc.found || []).map(function (x) {
+      var what = [x.app || x.model, x.name].filter(Boolean).join(' · ');
+      var note = !x.supported ? 'An older Shelly (Gen1): this plugin needs a Plus, Pro, Gen3 or Gen4' :
+        x.meterOnly ? 'Measures only, has no relay' : x.auth ? 'Has a password: switch it off in the Shelly app' :
+        x.usedBy.length ? 'Already used for the ' + x.usedBy.map(function (k) { return st.devices[k].title.toLowerCase(); }).join(' and the ') : x.ip;
+      var can = x.supported && !x.meterOnly;
+      return '<div class="sde-fd"><span><b>' + esc(what || 'Shelly') + '</b><small>' + esc(note) + '</small></span>' +
+        '<button class="sde-btn' + (can ? '' : ' sec') + '" type="button" data-ip="' + esc(x.ip) + '"' + (can ? '' : ' disabled') + '>Use</button></div>';
+    }).join(''));
+  }
+  function renderGuide(d) {
+    var f = forms[cur], hasHost = !!d.settings.host;
+    $('sde-guide').hidden = hasHost;
+    if (hasHost) return;
+    text($('sde-guide-title'), 'Set up the ' + d.title.toLowerCase());
+    var typed = !!f.host, tested = typed && !!tested_ok();
+    cls($('sde-g1'), typed ? 'done' : '');
+    cls($('sde-g2'), tested ? 'done' : '');
+    $('sde-guide-find').hidden = findOpen || typed;
+  }
+  function tested_ok() { var t = st.devices[cur].test; return t && t.state === 'ok' && t.host === forms[cur].host; }
+
   function render() {
     if (!st) return;
     if (!st.devices[cur]) cur = st.order[0];
     if (!forms) fill(st);
     var d = st.devices[cur], f = forms[cur], r = d.relay, hasHost = !!d.settings.host, last = d.recent[0], s = stateOf(cur), w = words(cur);
     renderTabs();
+    renderSummary();
+    renderFind();
+    renderGuide(d);
 
     var sub = last ? last.why + ' · ' + ago(last.t) : '';
     if (!hasHost) sub = "Enter this Shelly's address below, then Save.";
@@ -1142,6 +1257,25 @@
   /* ---------- actions ---------- */
 
   $('sde-close').addEventListener('click', function () { window.postMessage({ type: 'close-plugin-dialog' }, '*'); });
+  $('sde-sum').addEventListener('click', function () {
+    if (!sumGo || !sumGo.key || !forms) return;
+    if (page === 'settings') read();
+    cur = sumGo.key; page = sumGo.page || 'settings'; confirming = null;
+    fillInputs(); render();
+  });
+  function openFind() { findOpen = true; render(); $('sde-net').focus(); }
+  $('sde-find').addEventListener('click', function () { findOpen = !findOpen; render(); });
+  $('sde-guide-find').addEventListener('click', openFind);
+  $('sde-scan').addEventListener('click', function () { ask({ action: 'scan', network: $('sde-net').value }).then(function () { [700, 1500, 2500, 4000, 6000, 9000].forEach(function (ms) { setTimeout(function () { if (document.body.contains(root)) ask({}); }, ms); }); }); });
+  $('sde-found').addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('button[data-ip]') : null;
+    if (!b || b.disabled || !forms) return;
+    $('sde-host').value = b.getAttribute('data-ip');
+    read(); saveError = null; findOpen = false;
+    tested[cur] = true;
+    ask({ action: 'test', device: cur, host: forms[cur].host }).then(soon);
+    render(); renderSave();
+  });
   // A Shelly answers in a moment: look again right after a click, not only at the next beat.
   function soon() { [300, 700].forEach(function (ms) { setTimeout(function () { if (document.body.contains(root)) ask({}); }, ms); }); }
   $('sde-on').addEventListener('click', function () { ask({ action: 'on', device: cur }).then(soon); });

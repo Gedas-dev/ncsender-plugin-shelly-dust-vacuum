@@ -970,6 +970,7 @@ function tick() {
   load();
   var now = Date.now();
   giveUp(now);
+  scanTick(now);
   var st = serverState();
   var i, d, s;
   if (st) {
@@ -1266,6 +1267,94 @@ function firmwareStatus(d) {
   };
 }
 
+/* ---------- finding Shellys on the network ---------- */
+
+/*
+ * "Find" asks every address of one private network (for example 192.168.1.1 to .254) for /shelly,
+ * which every Shelly answers with what it is. Only when the window asks; never by itself. At most
+ * SCAN_BATCH questions are out at once and each waits SCAN_TIMEOUT_MS, so a whole network takes a
+ * few seconds. Nothing is switched or changed on what is found: it is only listed.
+ */
+var SCAN_BATCH = 48;
+var SCAN_TIMEOUT_MS = 1500;
+var SCAN_STALE_MS = 6000;       // a question the host never answers counts as "nothing there" after this
+var SCAN_MAX_FOUND = 40;
+var scan = { prefix: '', running: false, gen: 0, next: 1, out: [], done: 0, found: [], startedAt: 0, endedAt: 0, error: null };
+
+/** "192.168.1" from what the window sends, only for private networks (10.x, 172.16-31.x, 192.168.x). */
+function scanPrefix(text) {
+  var m = /^\s*(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\.\d{1,3})?\s*$/.exec(typeof text === 'string' ? text : '');
+  if (!m) return null;
+  var a = +m[1], b = +m[2], c = +m[3];
+  if (a > 255 || b > 255 || c > 255) return null;
+  if (!(a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168))) return null;
+  return a + '.' + b + '.' + c;
+}
+
+function scanStart(text, now) {
+  var prefix = scanPrefix(text);
+  if (!prefix) { scan.error = 'Enter a home network address, for example 192.168.1 (it starts with 192.168, 10 or 172.16 to 172.31).'; return; }
+  if (scan.running) return;
+  scan = { prefix: prefix, running: true, gen: scan.gen + 1, next: 1, out: [], done: 0, found: [], startedAt: now, endedAt: 0, error: null };
+  scanPump(now);
+}
+
+function scanPump(now) {
+  while (scan.running && scan.out.length < SCAN_BATCH && scan.next <= 254) scanAsk(scan.prefix + '.' + (scan.next++), now);
+  if (scan.running && scan.next > 254 && !scan.out.length) { scan.running = false; scan.endedAt = now; }
+}
+
+function scanAsk(ip, now) {
+  var gen = scan.gen;
+  var call = { ip: ip, at: now, over: false };
+  var finish = function (res) {
+    if (call.over || gen !== scan.gen) return;
+    call.over = true;
+    var i = scan.out.indexOf(call);
+    if (i >= 0) scan.out.splice(i, 1);
+    scan.done++;
+    var body = res && res.ok ? parseJson(res.body) : null;
+    var found = scanFound(ip, body);
+    if (found && scan.found.length < SCAN_MAX_FOUND) scan.found.push(found);
+    scanPump(Date.now());
+  };
+  scan.out.push(call);
+  var sent = false;
+  try { sent = pluginContext.http.request({ url: 'http://' + ip + '/shelly', timeoutMs: SCAN_TIMEOUT_MS }, finish) !== false; } catch (e) { sent = false; }
+  if (!sent) finish(null);
+}
+
+/** What a /shelly answer says, or null when it is not a Shelly. */
+function scanFound(ip, body) {
+  if (!body || typeof body !== 'object') return null;
+  var gen = typeof body.gen === 'number' && isFinite(body.gen) ? body.gen : null;
+  var gen1 = !gen && typeof body.type === 'string' && typeof body.mac === 'string';
+  if (!gen && !gen1) return null;
+  var used = [];
+  for (var i = 0; i < devices.length; i++) if (devices[i].cfg.host && devices[i].cfg.host.toLowerCase() === ip) used.push(devices[i].key);
+  var model = str(gen1 ? body.type : body.model, 40);
+  return {
+    ip: ip, gen: gen1 ? 1 : gen, model: model, app: str(body.app, 40), name: str(body.name, 60), id: str(body.id, 60),
+    auth: body.auth_en === true || body.auth === true,
+    supported: !gen1 && gen >= 2,
+    plug: !!listed(PLUG_AMPS, model), meterOnly: !!listed(METER_ONLY, model),
+    usedBy: used
+  };
+}
+
+function scanTick(now) {
+  if (!scan.running) return;
+  for (var i = scan.out.length - 1; i >= 0; i--) {
+    var call = scan.out[i];
+    if (now - call.at >= SCAN_STALE_MS) { call.over = true; scan.out.splice(i, 1); scan.done++; }
+  }
+  scanPump(now);
+}
+
+function scanStatus() {
+  return { prefix: scan.prefix, running: scan.running, done: scan.done, total: scan.prefix ? 254 : 0, found: scan.found, error: scan.error, endedSecAgo: scan.endedAt ? Math.round((Date.now() - scan.endedAt) / 1000) : null };
+}
+
 /* ---------- the plugin window ---------- */
 
 function testDevice(d, rawHost) {
@@ -1400,7 +1489,7 @@ function statusOf(d, now) {
 
 function status(saveError) {
   var now = Date.now();
-  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal };
+  var out = { version: 2, now: now, saveError: saveError || null, outputs: !!outputsApi(), order: [], devices: {}, journal: journal, scan: scanStatus() };
   for (var i = 0; i < devices.length; i++) {
     out.order.push(devices[i].key);
     out.devices[devices[i].key] = statusOf(devices[i], now);
@@ -1445,6 +1534,7 @@ function onRequest(req) {
   switch (req && req.action) {
     case 'save': saveError = saveSettings(req.settings); break;
     case 'test': if (d) testDevice(d, req.host); break;
+    case 'scan': scanStart(req.network, Date.now()); break;
     case 'on':
       if (d && d.cfg.host) startDevice(d, 'Switched on by hand');
       break;
