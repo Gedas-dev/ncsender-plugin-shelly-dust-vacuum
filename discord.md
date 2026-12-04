@@ -1,4 +1,6 @@
-**Shelly Dust & Vacuum 0.8.0: Devices page and Shelly firmware updates**
-The plugin window now has a **Devices** page laid out like ncSender's Accessories window. It lists each Shelly with a dot that shows whether it answers. For each one you see its firmware (installed and latest), address, model, amps limit, temperature and what it does after a power cut.
-**Update** asks the Shelly to download and install the latest stable firmware and shows it restarting and coming back. It is only offered while that device is off, no job is running, and the relay doesn't switch on by itself at power-up.
+**Shelly Dust & Vacuum 0.9.0: Find your Shellys, setup steps and a status line**
+• **Find** searches your network and lists every Shelly with its model and name. Press **Use** and it fills in the address and tests it. Nothing is switched
+• A device that isn't set up yet shows the steps: Find, Test, Save
+• A **status line** at the top says if everything is fine or what needs attention first (a Shelly that can't be reached, a fault, a load near the limit, an update). Click it to go there
+• The window now looks like the Vacuum Gauge: Settings, Devices and a big **Close** at the top right
 Tested in simulation so far. Reports welcome.

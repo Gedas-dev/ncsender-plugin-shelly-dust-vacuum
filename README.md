@@ -2,11 +2,11 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.8.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.9.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
-![The plugin window, floating over ncSender, going through its four tabs: the dust extractor pulling chips up the hose, the vacuum table pulling the sheet down, the mist nozzle spraying the cutter and the laser cutting with its air assist. The settings, safety options and main-screen switch of each device are beside its picture, with Close and Save at the bottom right.](docs/window.gif)
+![The plugin window, floating over ncSender, going through its four tabs: the dust extractor pulling chips up the hose, the vacuum table pulling the sheet down, the mist nozzle spraying the cutter and the laser cutting with its air assist. The settings, safety options and main-screen switch of each device are beside its picture, with the status line and a big Close at the top and Save at the bottom right.](docs/window.gif)
 
 - **Dust extractor:** on when the spindle starts, off a few seconds after the machine stops.
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
@@ -34,9 +34,18 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 #### Install
 
 1. Download the zip from the [latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest). In ncSender open **Settings → Plugins → Install Plugin** and choose it. Do not unzip it.
-2. Open **Dust & Vacuum**. On each tab type that Shelly's IP address, press **Test**, then **Save**.
+2. Open **Dust & Vacuum**. On each tab press **Find** to search your network for Shellys and press **Use** on the one you want, or type its IP address and press **Test**. Then press **Save**. A tab that isn't set up yet shows these steps.
 3. Press **On** and **Off** on each tab to check the wiring.
 4. For a switch on the main screen, turn on **Switch on the main screen** on that tab and **Save**.
+
+#### Find, the setup steps and the status line
+
+![A new setup: the dust extractor tab shows the three setup steps, Find searches the network and lists every Shelly, Use puts the address in and tests it, and Save asks to check the amps once. The status line at the top then says all is good.](docs/find.gif)
+
+- **Find** asks every address of your network (for example 192.168.1.1 to .254) what it is, a few seconds in all, and lists the Shellys with their model and name. It marks one that is already used, an older Gen1 Shelly the plugin can't use, a plug that only measures and a Shelly with a password. Nothing is switched or changed. It only searches home networks (192.168.x, 10.x and 172.16 to 172.31.x).
+- **Setup steps:** a device that has no Shelly yet shows Find, Test and Save in order.
+- **Status line:** next to the name at the top, one line says whether everything is fine or what needs attention first (a Shelly that can't be reached, a fault, a load close to or over the limit, a firmware update). Click it to go there.
+- **Close** is a big button at the top right, the same in every one of these plugins.
 
 #### Amps check
 

@@ -896,6 +896,9 @@
       if (r.faults && r.faults.length) return { kind: 'bad', text: d.title + ': the Shelly reports a fault', key: set[i], page: 'settings' };
       if (r.load === 'over') return { kind: 'bad', text: d.title + ': over its amps', key: set[i], page: 'settings' };
     }
+    for (var n = 0; n < set.length; n++) {
+      if (st.devices[set[n]].relay.load === 'near') return { kind: 'warn', text: st.devices[set[n]].title + ': close to its amps limit', key: set[n], page: 'settings' };
+    }
     for (var j = 0; j < set.length; j++) {
       var f = st.devices[set[j]].firmware;
       if (f && f.latest && !f.updating) return { kind: '', text: 'Firmware update for the ' + st.devices[set[j]].title.toLowerCase(), key: set[j], page: 'devices' };
