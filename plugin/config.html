@@ -179,6 +179,12 @@
   /* ---------- Devices: laid out like ncSender's own Accessories window ----------
      The list of Shellys on the left, each with its dot; on the right the one chosen:
      its name and chips with the Update button, three tiles, then Firmware and Device. */
+  /* The top bar, the same in every plugin: the name on the left, the page switch and a big Close on the right. */
+  #sde-root .sde-head { justify-content: flex-start; background: var(--sde-muted); }
+  #sde-root .sde-wintitle { flex: 1; min-width: 0; font-size: 1.15rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #sde-root .sde-foot[hidden] { display: none; }
+  @media (max-width: 560px) { #sde-root .sde-head { flex-wrap: wrap; } #sde-root .sde-wintitle { flex-basis: 100%; } #sde-root .sde-pages { flex: 1; } #sde-root .sde-pages button { flex: 1; justify-content: center; } }
+  #sde-root .sde-btn.sde-close { min-height: 44px; padding: 0 22px; font-size: .95rem; }
   #sde-root .sde-pages { display: flex; gap: 3px; padding: 3px; border-radius: 10px; border: 1px solid var(--sde-border); background: var(--sde-muted); }
   #sde-root .sde-pages button { font: inherit; font-size: .88rem; font-weight: 600; line-height: 1.2; border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; background: transparent; color: var(--sde-text2); box-shadow: none; display: inline-flex; align-items: center; gap: 6px; }
   #sde-root .sde-pages button[aria-selected="true"] { background: var(--color-surface, #fff); color: var(--sde-text); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
@@ -259,11 +265,12 @@
 
 <div class="sde" id="sde-root">
   <div class="sde-head">
-    <div><span class="sde-eyebrow">Shelly relays</span><span class="sde-title">Dust &amp; Vacuum</span></div>
+    <span class="sde-title sde-wintitle">Shelly Dust &amp; Vacuum</span>
     <div class="sde-pages" id="sde-pages" role="tablist" hidden>
       <button type="button" role="tab" data-page="settings" aria-selected="true">Settings</button>
       <button type="button" role="tab" data-page="devices" aria-selected="false">Devices<span class="sde-pill" id="sde-pages-pill" hidden></span></button>
     </div>
+    <button class="sde-btn sde-close" id="sde-close" type="button">Close</button>
   </div>
 
   <div class="sde-tabs" id="sde-tabs" role="tablist" hidden></div>
@@ -432,7 +439,6 @@
   </div>
 
   <div class="sde-foot" id="sde-foot">
-    <button class="sde-btn sec" id="sde-close" type="button">Close</button>
     <span class="sde-hint" id="sde-saved"></span>
     <button class="sde-btn" id="sde-save" type="button" disabled>Save</button>
   </div>
@@ -482,6 +488,7 @@
     // Close stays in the bottom bar on every view; Save belongs to the settings only.
     $('sde-save').hidden = $('sde-saved').hidden = $('sde-tabs').hidden = name !== 'main';
     $('sde-pages').hidden = name !== 'main' && name !== 'devices';
+    $('sde-foot').hidden = name !== 'main';     // only Save lives there; Close is at the top
     root.querySelector('.sde-body').classList.toggle('flush', name === 'devices');
   }
 

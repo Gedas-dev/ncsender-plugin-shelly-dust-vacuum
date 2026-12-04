@@ -2323,16 +2323,15 @@ test('the pictures always move, and only the state card says whether a device ru
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'no address, switching and unreachable are all ruled out first');
 });
 
-test('Close is in the bottom bar next to Save, and stays there on every view', () => {
+test('Close is a big button at the top right, as in every plugin, and is there on every view', () => {
   const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
-  assert.ok(!/id="sde-close"|id="sde-save"/.test(head), 'Close and Save are not at the top');
-  assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => /data-page="(\w+)"/.exec(b)[1]), ['settings', 'devices'], 'only the Settings | Devices switch is at the top');
-  assert.ok(/<div class="sde-foot" id="sde-foot">/.test(foot), 'the bottom bar is not hidden to begin with');
-  assert.ok(foot.indexOf('id="sde-close"') > 0 && foot.indexOf('id="sde-close"') < foot.indexOf('id="sde-save"'), 'Close, then Save');
-  assert.ok(/\.sde-foot \{[^}]*justify-content: flex-end;/.test(WINDOW_STYLE) && !/#sde-close \{[^}]*margin-(right|left): auto/.test(WINDOW_STYLE), 'both at the right, nothing pushes Close away from Save');
+  assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => (/data-page="(\w+)"/.exec(b) || /id="([\w-]+)"/.exec(b))[1]), ['settings', 'devices', 'sde-close'], 'the name, then Settings | Devices, then Close');
+  assert.ok(/class="sde-btn sde-close"/.test(head) && !/sde-close" [^>]*hidden/.test(head), 'a full button, never hidden');
+  assert.ok(/\.sde-btn\.sde-close \{[^}]*min-height: 44px/.test(WINDOW_STYLE), 'big enough to hit');
+  assert.ok(foot.indexOf('id="sde-save"') > 0 && foot.indexOf('id="sde-close"') < 0, 'Save stays at the bottom');
   assert.strictEqual((WINDOW.match(/id="sde-close"/g) || []).length, 1);
-  assert.ok(!/\$\('sde-foot'\)\.hidden/.test(WINDOW_SCRIPT), 'no view hides the bar, so the window can always be closed');
+  assert.ok(!/\$\('sde-close'\)\.hidden|\.sde-head\[hidden\]|\$\('sde-head'\)/.test(WINDOW_SCRIPT), 'nothing hides the top bar, so the window can always be closed');
   assert.ok(/\$\('sde-close'\)\.addEventListener\('click', function \(\) \{ window\.postMessage\(\{ type: 'close-plugin-dialog' \}, '\*'\); \}\);/.test(WINDOW_SCRIPT), 'it closes the way ncSender expects');
 });
 
