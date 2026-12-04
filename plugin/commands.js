@@ -137,7 +137,7 @@ function newDevice(kind) {
       timer: null,         // the Shelly's own timer as last read: { startedAt, duration } or null
       lostSince: 0,        // when the Shelly first stopped answering; 0 while it answers
       // What the relay is, and what runs through it (a metering relay only).
-      info: null,          // { model, app, id, name } as the Shelly gave it, once it has
+      info: null,          // { model, app, id, name, ver, mac, gen } as the Shelly gave it, once it has
       infoBusy: false,
       infoAt: 0,           // when it was last asked
       limit: null,         // { amps, total } read from the model number; null for a model not known here
@@ -151,7 +151,11 @@ function newDevice(kind) {
       load: null,          // 'ok' / 'near' / 'over' against the limit; null when either is unknown
       nearSince: 0,
       overSince: 0,
-      loadTold: null       // the operator has been told about 'near' or 'over' in this run
+      loadTold: null,      // the operator has been told about 'near' or 'over' in this run
+      // What the relay does when the Shelly powers up (Switch.GetConfig initial_state), for the Devices page.
+      powerOn: null,
+      powerOnAt: 0,
+      powerOnBusy: false
     },
     // What the safety options go by.
     watch: {
@@ -750,7 +754,11 @@ function identify(d, s) {
     relay.infoBusy = false;
     if (d.cfg !== s || problemOf(res, s.host, 'gen')) return;
     var info = parseJson(res.body);
-    relay.info = { model: str(info.model), app: str(info.app), id: str(info.id), name: str(info.name) };
+    relay.info = {
+      model: str(info.model), app: str(info.app), id: str(info.id), name: str(info.name),
+      ver: str(info.ver, 40), mac: str(info.mac, 20),
+      gen: typeof info.gen === 'number' && isFinite(info.gen) ? info.gen : null
+    };
     relay.limit = relayLimit(relay.info);
   });
   if (sent === false) relay.infoBusy = false;
@@ -1005,6 +1013,7 @@ function tick() {
     machine.restSince = now;
   }
 
+  watchUpdate(now);
   for (i = 0; i < devices.length; i++) {
     d = devices[i];
     if (d.auto.pendingOff && machine.restSince && now - machine.restSince >= SETTLE_MS) {
@@ -1024,6 +1033,237 @@ function tick() {
     syncPanel(d, now, st);
     syncOutput(d);
   }
+}
+
+/* ---------- firmware ---------- */
+
+/*
+ * The Devices page: what each Shelly runs, whether Shelly has a newer version, and an
+ * Update button. The Shelly downloads and installs its update by itself
+ * (Shelly.CheckForUpdate, Shelly.Update), so it needs the internet; this file only asks.
+ *
+ * A Shelly restarts to install an update, and a relay that restarts may change state.
+ * So an update is only started while nothing on that Shelly runs, no job is running or
+ * paused, and the relay is not set to switch on by itself when it powers up
+ * (Switch.GetConfig initial_state "on"). Two devices on one Shelly share its firmware:
+ * what is known about it is kept per address.
+ */
+var FW_CHECK_MS = 6 * 3600 * 1000;   // how long a "latest version" answer is kept
+var FW_RETRY_MS = 120000;            // ... and a failed one, before it is asked again
+var FW_ASK_MS = 4000;                // how often a Shelly that is updating is asked for its version
+var FW_WAIT_MS = 360000;             // an update that hasn't finished after this is reported as failed
+var FW_CONFIG_MS = 600000;           // how long a relay's power-on setting is kept
+var POWER_ON = { off: 'Off', on: 'On', restore_last: 'As it was before', match_input: 'Follows its switch input' };
+
+var firmware = {};                   // by address (lower case)
+
+function fwKey(hostName) { return String(hostName || '').toLowerCase(); }
+
+function fwOf(hostName) {
+  var k = fwKey(hostName);
+  if (!firmware.hasOwnProperty(k)) {
+    firmware[k] = {
+      latest: null, beta: null,      // versions Shelly offers; null when there is none, or not known
+      checkedAt: 0, checking: false, error: null,
+      updating: null,                // { since, from, askedAt, asking } while an update runs
+      done: null,                    // { at, to } the last update that finished
+      failed: null                   // words, when the last update didn't finish
+    };
+  }
+  return firmware[k];
+}
+
+function sharing(hostName) {
+  var out = [];
+  for (var i = 0; i < devices.length; i++) if (devices[i].cfg.host && fwKey(devices[i].cfg.host) === fwKey(hostName)) out.push(devices[i]);
+  return out;
+}
+
+function versionOf(v) { return v && typeof v === 'object' && typeof v.version === 'string' && v.version ? v.version.slice(0, 40) : null; }
+
+/** Ask Shelly whether there is a newer version. Only while the Devices page asks, and not more often than FW_CHECK_MS. */
+function checkFirmware(d, force) {
+  var s = d.cfg;
+  if (!s.host || !hasHttp()) return;
+  var fw = fwOf(s.host);
+  var now = Date.now();
+  if (fw.checking || fw.updating) return;
+  if (!force && fw.checkedAt && now - fw.checkedAt < (fw.error ? FW_RETRY_MS : FW_CHECK_MS)) return;
+  fw.checking = true;
+  fw.checkedAt = now;
+  var sent = request(rpcUrl(s, 'Shelly.CheckForUpdate', ''), function (res) {
+    fw.checking = false;
+    var problem = problemOf(res, s.host, null);
+    if (problem) {
+      fw.error = res && res.status && res.status !== 401 && res.status !== 404
+        ? "The Shelly couldn't ask Shelly for updates. It needs the internet for that." : problem;
+      return;
+    }
+    var body = parseJson(res.body);
+    fw.error = null;
+    fw.latest = versionOf(body.stable);
+    fw.beta = versionOf(body.beta);
+  });
+  if (sent === false) fw.checking = false;
+}
+
+/** Ask a relay what it does when it powers up. then(problem) is called exactly once. */
+function fetchPowerOn(d, then) {
+  var s = d.cfg;
+  var relay = d.relay;
+  relay.powerOnBusy = true;
+  relay.powerOnAt = Date.now();
+  var sent = request(rpcUrl(s, 'Switch.GetConfig', 'id=' + s.channel), function (res) {
+    relay.powerOnBusy = false;
+    if (d.cfg !== s) { then('The settings changed.'); return; }
+    var problem = problemOf(res, s.host, null);
+    var body = problem ? null : parseJson(res.body);
+    relay.powerOn = body && typeof body.initial_state === 'string' && POWER_ON.hasOwnProperty(body.initial_state) ? body.initial_state : null;
+    then(problem);
+  });
+  if (sent === false) { relay.powerOnBusy = false; then("Can't reach the Shelly at " + s.host + '.'); }
+}
+
+/** For the Devices page: the power-on setting, read again every FW_CONFIG_MS. */
+function readPowerOn(d) {
+  if (!d.cfg.host || !hasHttp() || d.relay.powerOnBusy) return;
+  if (d.relay.powerOnAt && Date.now() - d.relay.powerOnAt < FW_CONFIG_MS) return;
+  fetchPowerOn(d, function () { });
+}
+
+/** Why an update can't start now; null when it can. */
+function updateBlocked(d) {
+  var s = d.cfg;
+  if (!s.host) return 'Set this Shelly up first.';
+  var fw = fwOf(s.host);
+  if (fw.updating) return 'This Shelly is updating already.';
+  if (!fw.latest) return 'There is no update for this Shelly.';
+  if (!d.relay.info || !d.relay.info.ver) return "The Shelly hasn't said yet which version it runs.";
+  if (machine.lastJob === 'running' || machine.lastJob === 'paused') return 'A job is running. Update the Shelly when the machine is idle.';
+  var list = sharing(s.host);
+  for (var i = 0; i < list.length; i++) {
+    var o = list[i];
+    if (o.relay.target !== null || o.auto.pendingOff || o.auto.offAt) return 'The ' + o.name + ' is switching. Wait until it is off.';
+    if (o.relay.output === null) return "The Shelly can't be reached right now.";
+    if (o.relay.output !== false) return 'Switch the ' + o.name + ' off first: the Shelly restarts to install the update.';
+    if (o.relay.powerOn === 'on') return 'The ' + o.name + " would switch on by itself when the Shelly restarts (its power-on setting is On). Set it to Off in the Shelly's own app or page first.";
+  }
+  return null;
+}
+
+function tellUpdate(d, title, message) {
+  tell(title, message, { Shelly: d.cfg.host });
+}
+
+/** Start an update: read the power-on settings afresh, check again, then ask the Shelly to update. */
+function startUpdate(d) {
+  var why = updateBlocked(d);
+  if (why) { if (d.cfg.host) fwOf(d.cfg.host).failed = why; return why; }
+  var s = d.cfg;
+  var fw = fwOf(s.host);
+  var list = sharing(s.host);
+  var left = list.length;
+  var trouble = null;
+  var u = { since: Date.now(), from: d.relay.info ? d.relay.info.ver : '', to: fw.latest, askedAt: Date.now(), asking: false, sent: false };
+  fw.failed = null;
+  fw.done = null;
+  fw.updating = u;
+  var go = function () {
+    if (fw.updating !== u) return;
+    var again = trouble || updateBlocked2(d);
+    if (again) { fw.updating = null; fw.failed = again; return; }
+    var sent = request(rpcUrl(s, 'Shelly.Update', 'stage=%22stable%22'), function (res) {
+      if (fw.updating !== u) return;
+      // The Shelly answers with an empty result: any answer that isn't an error means it has started.
+      if (!(res && res.ok)) { fw.updating = null; fw.failed = problemOf(res, s.host, null); return; }
+      u.sent = true;
+      u.askedAt = Date.now();
+      for (var i = 0; i < list.length; i++) note(list[i], false, 'Firmware update to ' + u.to + ' started');
+    });
+    if (sent === false) { fw.updating = null; fw.failed = "Can't reach the Shelly at " + s.host + '.'; }
+  };
+  for (var i = 0; i < list.length; i++) {
+    fetchPowerOn(list[i], function (problem) {
+      if (problem && !trouble) trouble = problem;
+      if (--left === 0) go();
+    });
+  }
+  return null;
+}
+
+/** The same checks as updateBlocked, without the ones the update itself has set. */
+function updateBlocked2(d) {
+  var fw = fwOf(d.cfg.host);
+  var keep = fw.updating;
+  fw.updating = null;
+  var why = updateBlocked(d);
+  fw.updating = keep;
+  return why;
+}
+
+/** While an update runs: ask the Shelly its version until it reports the new one, or give up. */
+function watchUpdate(now) {
+  for (var k in firmware) {
+    if (!firmware.hasOwnProperty(k)) continue;
+    var fw = firmware[k];
+    var u = fw.updating;
+    if (!u || !u.sent) continue;
+    var list = [];
+    for (var i = 0; i < devices.length; i++) if (devices[i].cfg.host && fwKey(devices[i].cfg.host) === k) list.push(devices[i]);
+    if (!list.length) { fw.updating = null; continue; }
+    if (now - u.since >= FW_WAIT_MS) {
+      fw.updating = null;
+      fw.failed = 'The Shelly still runs ' + (u.from || 'its old version') + '. It may not have been able to download the update: check that it can reach the internet, then try again.';
+      tellUpdate(list[0], "The Shelly didn't update", fw.failed);
+      continue;
+    }
+    if (u.asking || now - u.askedAt < FW_ASK_MS) continue;
+    askVersion(list, fw, u, now);
+  }
+}
+
+function askVersion(list, fw, u, now) {
+  var d = list[0];
+  var s = d.cfg;
+  u.asking = true;
+  u.askedAt = now;
+  var sent = request(rpcUrl(s, 'Shelly.GetDeviceInfo', ''), function (res) {
+    u.asking = false;
+    if (fw.updating !== u || d.cfg !== s || problemOf(res, s.host, 'gen')) return;
+    var info = parseJson(res.body);
+    var ver = str(info.ver, 40);
+    if (!ver || ver === u.from) return;
+    fw.updating = null;
+    fw.done = { at: Date.now(), to: ver };
+    fw.latest = null;
+    fw.checkedAt = 0;      // ask Shelly afresh: there may be a further step
+    for (var i = 0; i < list.length; i++) {
+      var o = list[i];
+      if (o.relay.info) o.relay.info.ver = ver;
+      o.relay.lastPollAt = 0;
+      note(o, o.relay.output === true, 'Firmware updated to ' + ver);
+    }
+  });
+  if (sent === false) u.asking = false;
+}
+
+/** What the Devices page shows for a Shelly's firmware. */
+function firmwareStatus(d) {
+  if (!d.cfg.host) return null;
+  var fw = fwOf(d.cfg.host);
+  return {
+    current: d.relay.info && d.relay.info.ver ? d.relay.info.ver : null,
+    latest: fw.latest,
+    beta: fw.beta,
+    checking: fw.checking,
+    checkedSecAgo: fw.checkedAt && !fw.checking ? Math.max(0, Math.round((Date.now() - fw.checkedAt) / 1000)) : null,
+    error: fw.error,
+    updating: fw.updating ? { secs: Math.round((Date.now() - fw.updating.since) / 1000), to: fw.updating.to, from: fw.updating.from } : null,
+    done: fw.done ? { to: fw.done.to, secAgo: Math.round((Date.now() - fw.done.at) / 1000) } : null,
+    failed: fw.failed,
+    blocked: fw.latest && !fw.updating ? updateBlocked(d) : null,
+    shared: sharing(d.cfg.host).length > 1
+  };
 }
 
 /* ---------- the plugin window ---------- */
@@ -1097,6 +1337,7 @@ function saveSettings(raw) {
       d.relay.lostSince = 0;
       // Another address is another relay: what it is and what it carries are asked again.
       d.relay.info = null; d.relay.infoAt = 0; d.relay.limit = null;
+      d.relay.powerOn = null; d.relay.powerOnAt = 0;
       clearLoad(d.relay); d.relay.tempC = null; d.relay.tempF = null; d.relay.faults = []; d.relay.faultsTold = '';
       d.watch.expect = false;
       d.watch.tripped = false;
@@ -1134,7 +1375,12 @@ function statusOf(d, now) {
       peak: d.relay.peak,
       faults: d.relay.faults
     },
-    device: d.relay.info ? { model: d.relay.info.model, app: d.relay.info.app, name: d.relay.info.name } : null,
+    device: d.relay.info ? {
+      model: d.relay.info.model, app: d.relay.info.app, name: d.relay.info.name,
+      id: d.relay.info.id, ver: d.relay.info.ver, mac: d.relay.info.mac, gen: d.relay.info.gen
+    } : null,
+    powerOn: d.relay.powerOn,
+    firmware: firmwareStatus(d),
     limit: d.relay.limit,
     load: d.relay.load,
     canTimer: d.canTimer,
@@ -1205,6 +1451,12 @@ function onRequest(req) {
     case 'off':
       if (d && d.cfg.host) stopNow(d, 'Switched off by hand');
       break;
+    // The Devices page: it asks for 'devices' while it is open, which looks for updates now and then.
+    case 'devices':
+      for (var k = 0; k < devices.length; k++) { checkFirmware(devices[k], false); readPowerOn(devices[k]); }
+      break;
+    case 'fwcheck': if (d) { checkFirmware(d, true); readPowerOn(d); } break;
+    case 'fwupdate': if (d) startUpdate(d); break;
   }
   for (var i = 0; i < devices.length; i++) poll(devices[i], Date.now());
   if (req && req.action === 'meter') return meter();

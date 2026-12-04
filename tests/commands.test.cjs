@@ -77,6 +77,10 @@ function boot(saved, opts) {
   h.timers = {};           // the flip-back timer each Shelly is running, if any
   h.power = {};            // what a metering Shelly adds to its status: { current, apower, errors }
   h.info = {};             // what a Shelly says it is, when not the usual Shelly 1 Gen3
+  h.ver = {};              // the firmware version it reports
+  h.offer = {};            // the stable version Shelly offers it, if any
+  h.initial = {};          // what its relay does at power-up ('off' unless set)
+  h.updates = [];          // every Shelly.Update asked for
   const hostOf = (url) => url.replace(/^http:\/\//, '').replace(/\/.*$/, '');
   const waitingFor = (host) => h.requests.filter((r) => !r.answered && (!host || hostOf(r.url) === host));
   h.answer = (output, host) => {
@@ -95,7 +99,19 @@ function boot(saved, opts) {
         if (!on) h.timers[at] = null;
         r.done({ ok: true, status: 200, body: JSON.stringify(Object.assign({ id: 0, output: on }, h.timers[at] || {}, h.power[at] || {})), error: null });
       }
-      else if (r.url.indexOf('GetDeviceInfo') >= 0) r.done({ ok: true, status: 200, body: JSON.stringify(h.info[at] || { name: null, id: 'shelly1g3-aabbcc', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3', auth_en: false }), error: null });
+      else if (r.url.indexOf('GetDeviceInfo') >= 0) {
+        const info = Object.assign({}, h.info[at] || { name: null, id: 'shelly1g3-aabbcc', model: 'S3SW-001X16EU', gen: 3, app: 'S1G3', auth_en: false });
+        if (h.ver[at]) info.ver = h.ver[at];
+        r.done({ ok: true, status: 200, body: JSON.stringify(info), error: null });
+      }
+      // Firmware: what Shelly offers, what the relay does at power-up, and an update.
+      else if (r.url.indexOf('Shelly.CheckForUpdate') >= 0) {
+        const v = h.offer[at];
+        r.done({ ok: true, status: 200, body: JSON.stringify(v ? { stable: { version: v, build_id: 'x' } } : {}), error: null });
+      }
+      else if (r.url.indexOf('Switch.GetConfig') >= 0) r.done({ ok: true, status: 200, body: JSON.stringify({ id: 0, name: null, initial_state: h.initial[at] || 'off' }), error: null });
+      else if (r.url.indexOf('Shelly.Update') >= 0) { h.updates.push(r.url); r.done({ ok: true, status: 200, body: 'null', error: null }); }
+      else r.answered = false;
     });
     return waiting.length;
   };
@@ -1585,7 +1601,7 @@ test('a smart plug in use: its limit shows, and its load is judged against it', 
   live(h, 3000);
   let st = h.ask();
   assert.deepStrictEqual(st.limit, { amps: 13, total: null });
-  assert.deepStrictEqual(st.device, { model: 'SNPL-00112UK', app: 'PlusPlugUK', name: '' });
+  assert.deepStrictEqual(st.device, { model: 'SNPL-00112UK', app: 'PlusPlugUK', name: '', id: UK_PLUG.id || '', ver: '', mac: '', gen: UK_PLUG.gen });
   h.power[DUST] = { current: 10.3, apower: 2370 };       // 13 A plug: 80 % is 10.4 A
   live(h, 120000);
   assert.deepStrictEqual(h.notices, [], 'just under four fifths is not close');
@@ -1643,7 +1659,7 @@ test('each Shelly is asked once what it is, and again only at a new address', ()
   h.answer();
   let st = h.ask();
   assert.deepStrictEqual(st.limit, { amps: 16, total: null });
-  assert.deepStrictEqual(st.device, { model: 'S3SW-001X16EU', app: 'S1G3', name: '' });
+  assert.deepStrictEqual(st.device, { model: 'S3SW-001X16EU', app: 'S1G3', name: '', id: 'shelly1g3-aabbcc', ver: '', mac: '', gen: 3 });
   live(h, 120000);
   assert.strictEqual(infoAsked(h).length, 1, 'never asked again while the address stays');
   // another address is another relay
@@ -1959,7 +1975,7 @@ test('Test only takes text as a name: an answer from something that is not a She
   const g = boot(CFG);
   g.info[DUST] = { gen: 3, model: { toString: 1 }, app: 7, id: null, name: [] };
   g.ask(); g.answer(true); g.answer();
-  assert.deepStrictEqual(g.ask().device, { model: '', app: '', name: '' });
+  assert.deepStrictEqual(g.ask().device, { model: '', app: '', name: '', id: '', ver: '', mac: '', gen: 3 });
   assert.strictEqual(g.ask().limit, null);
 });
 
@@ -2310,7 +2326,8 @@ test('the pictures always move, and only the state card says whether a device ru
 test('Close is in the bottom bar next to Save, and stays there on every view', () => {
   const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sde-tabs"'));
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
-  assert.ok(!/<button/.test(head), 'no button at the top');
+  assert.ok(!/id="sde-close"|id="sde-save"/.test(head), 'Close and Save are not at the top');
+  assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => /data-page="(\w+)"/.exec(b)[1]), ['settings', 'devices'], 'only the Settings | Devices switch is at the top');
   assert.ok(/<div class="sde-foot" id="sde-foot">/.test(foot), 'the bottom bar is not hidden to begin with');
   assert.ok(foot.indexOf('id="sde-close"') > 0 && foot.indexOf('id="sde-close"') < foot.indexOf('id="sde-save"'), 'Close, then Save');
   assert.ok(/\.sde-foot \{[^}]*justify-content: flex-end;/.test(WINDOW_STYLE) && !/#sde-close \{[^}]*margin-(right|left): auto/.test(WINDOW_STYLE), 'both at the right, nothing pushes Close away from Save');
@@ -2368,6 +2385,227 @@ test('the picture is decoration only: it has no control and is hidden from scree
   assert.ok(/<div class="sde-scene" id="sde-scene" aria-hidden="true">/.test(WINDOW), 'aria-hidden');
   const block = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf('var SCENES = {'), WINDOW_SCRIPT.indexOf('function renderScene'));
   assert.ok(!/<(button|a|input|select)\b|onclick|addEventListener/i.test(block), 'nothing in a picture can be clicked, so it can never switch a device');
+});
+
+/* ---------- the Devices page: firmware ---------- */
+
+// The dust extractor off, on firmware 1.4.2, with 1.5.0 on offer; the page has looked once.
+function fwReady(saved, opts) {
+  opts = opts || {};
+  const h = boot(saved || CFG);
+  h.ver[DUST] = '1.4.2'; h.offer[DUST] = opts.offer === undefined ? '1.5.0' : opts.offer;
+  if (opts.initial) h.initial[DUST] = opts.initial;
+  h.ask(); h.answer(false); h.answer();          // status, then what it is
+  h.ask({ action: 'devices' }); h.answer();      // the page: updates and the power-on setting
+  return h;
+}
+const fwAsked = (h, what) => h.requests.filter((r) => r.url.indexOf(what) >= 0).length;
+
+test('devices: the version it runs, the one on offer and its power-on setting are shown', () => {
+  const h = fwReady();
+  const st = h.ask();
+  assert.strictEqual(st.device.ver, '1.4.2');
+  assert.strictEqual(st.firmware.current, '1.4.2');
+  assert.strictEqual(st.firmware.latest, '1.5.0');
+  assert.strictEqual(st.firmware.error, null);
+  assert.strictEqual(st.firmware.blocked, null, 'off, idle and set to stay off: it may update');
+  assert.strictEqual(st.powerOn, 'off');
+  assert.ok(fwAsked(h, 'Shelly.CheckForUpdate') === 1);
+});
+
+test('devices: Shelly is asked about updates only while the page looks, and then at most every 6 hours', () => {
+  const h = boot(CFG);
+  h.ver[DUST] = '1.4.2'; h.offer[DUST] = '1.5.0';
+  live(h, 60000);
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 0, 'never by itself');
+  h.ask({ action: 'devices' }); h.answer();
+  for (let i = 0; i < 20; i++) { h.ask({ action: 'devices' }); h.advance(1000); h.answer(); }
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 1, 'once, not at every look');
+  h.now += 6 * 3600 * 1000;
+  h.ask({ action: 'devices' }); h.answer();
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 2, 'again after 6 hours');
+  h.ask({ action: 'fwcheck' }); h.answer();
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 3, 'Check now asks right away');
+});
+
+test('devices: a Shelly with nothing on offer is up to date, and one that cannot reach the internet says so', () => {
+  let h = fwReady(null, { offer: null });
+  let st = h.ask();
+  assert.strictEqual(st.firmware.latest, null);
+  assert.strictEqual(st.firmware.blocked, null);
+  h.ask({ action: 'fwupdate' });
+  assert.strictEqual(h.updates.length, 0, 'nothing to install, nothing is sent');
+  assert.strictEqual(h.ask().firmware.failed, 'There is no update for this Shelly.');
+  h = boot(CFG); h.ver[DUST] = '1.4.2';
+  h.ask(); h.answer(false); h.answer();
+  h.ask({ action: 'devices' });
+  h.fail({ ok: false, status: 500, body: '{"code":-114,"message":"Resource unavailable"}', error: null }, DUST);
+  st = h.ask();
+  assert.ok(/needs the internet/.test(st.firmware.error), st.firmware.error);
+  assert.strictEqual(st.firmware.latest, null, 'no version is made up');
+  h.ask({ action: 'devices' }); h.answer();
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 1, 'a failed check is not repeated at every look');
+  h.now += 120000; h.ask({ action: 'devices' }); h.answer();
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 2, 'but again two minutes later');
+});
+
+test('devices: Update asks the Shelly to install the stable version, then waits for the new version', () => {
+  const h = fwReady();
+  h.ask({ action: 'fwupdate' });
+  h.answer();                                     // the power-on setting, read afresh
+  h.answer();                                     // Shelly.Update
+  assert.deepStrictEqual(h.updates, ['http://192.168.1.50/rpc/Shelly.Update?stage=%22stable%22']);
+  let st = h.ask();
+  assert.ok(st.firmware.updating && st.firmware.updating.to === '1.5.0');
+  assert.strictEqual(st.firmware.blocked, null);
+  // It restarts: no answer for a while, then the old version while it installs, then the new one.
+  for (let i = 0; i < 20; i++) { h.advance(1000); h.fail(null, DUST); }
+  assert.ok(h.ask().firmware.updating, 'still updating while it does not answer');
+  h.advance(5000); h.answer(false);
+  assert.ok(h.ask().firmware.updating, 'the old version: still updating');
+  h.ver[DUST] = '1.5.0'; h.offer[DUST] = null;
+  h.advance(5000); h.answer(false);
+  st = h.ask();
+  assert.strictEqual(st.firmware.updating, null);
+  assert.strictEqual(st.firmware.done.to, '1.5.0');
+  assert.strictEqual(st.firmware.current, '1.5.0');
+  assert.ok(st.recent.some((e) => e.why === 'Firmware updated to 1.5.0'));
+  assert.deepStrictEqual(h.sets(), [], 'nothing was switched');
+  assert.deepStrictEqual(h.notices, [], 'no notice for an update that worked');
+  h.ask({ action: 'devices' }); h.answer();
+  assert.strictEqual(h.ask().firmware.latest, null, 'asked afresh after the update: nothing more on offer');
+});
+
+test('devices: no update while the device runs, while a job runs, or when the relay would switch on at restart', () => {
+  // running
+  let h = fwReady();
+  h.ask({ action: 'on' }); h.answer(); live(h, 3000);
+  assert.ok(/Switch the dust extractor off first/.test(h.ask().firmware.blocked));
+  h.ask({ action: 'fwupdate' }); h.answer();
+  assert.strictEqual(h.updates.length, 0);
+  assert.ok(/off first/.test(h.ask().firmware.failed));
+  // a job
+  h = fwReady();
+  h.state.jobStatus = 'running'; h.advance(1000); h.answer(false);
+  assert.ok(/A job is running/.test(h.ask().firmware.blocked));
+  h.state.jobStatus = 'paused'; h.advance(1000);
+  h.ask({ action: 'fwupdate' }); h.answer();
+  assert.strictEqual(h.updates.length, 0, 'not while paused either');
+  // power-on setting On
+  h = fwReady(null, { initial: 'on' });
+  assert.ok(/would switch on by itself/.test(h.ask().firmware.blocked));
+  h.ask({ action: 'fwupdate' }); h.answer();
+  assert.strictEqual(h.updates.length, 0);
+  // set to On in the Shelly app after the page last looked: read afresh before the update
+  h = fwReady();
+  h.initial[DUST] = 'on';
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer();
+  assert.strictEqual(h.updates.length, 0, 'the setting is read again right before');
+  assert.ok(/would switch on by itself/.test(h.ask().firmware.failed));
+  // a Shelly out of reach
+  h = fwReady();
+  h.advance(11000); h.fail(null, DUST);
+  assert.ok(/can't be reached/.test(h.ask().firmware.blocked));
+});
+
+test('devices: a job started while the setting is read stops the update before it is sent', () => {
+  const h = fwReady();
+  h.ask({ action: 'fwupdate' });
+  h.state.jobStatus = 'running'; h.interval.fn();
+  h.answer();
+  assert.strictEqual(h.updates.length, 0);
+  assert.ok(/A job is running/.test(h.ask().firmware.failed));
+  assert.strictEqual(h.ask().firmware.updating, null);
+});
+
+test('devices: two devices on one Shelly share its firmware, and both must be off', () => {
+  const two = { version: 2, devices: { dust: Object.assign({}, CFG), mist: Object.assign({}, CFG, { channel: 1, trigger: 'mist' }) } };
+  const h = boot(two);
+  h.ver[DUST] = '1.4.2'; h.offer[DUST] = '1.5.0';
+  h.ask(); h.answer(false); h.answer();
+  h.ask({ action: 'devices' }); h.answer();
+  assert.strictEqual(fwAsked(h, 'Shelly.CheckForUpdate'), 1, 'one Shelly, one question');
+  let mist = h.ask({}, 'mist');
+  assert.strictEqual(mist.firmware.latest, '1.5.0');
+  assert.strictEqual(mist.firmware.shared, true);
+  h.ask({ action: 'on' }, 'mist'); h.answer(); live(h, 3000);
+  // (the fake Shelly has one relay, so both read as on; the mist is what was switched)
+  assert.ok(/off first/.test(h.ask().firmware.blocked), 'the dust tab is held back while the Shelly runs something');
+  assert.ok(/off first/.test(h.ask({}, 'mist').firmware.blocked));
+  h.ask({ action: 'off' }, 'mist'); h.answer(); live(h, 3000);
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer(); h.answer();
+  assert.strictEqual(h.updates.length, 1, 'one update for the one Shelly');
+  assert.ok(h.ask({}, 'mist').firmware.updating, 'both tabs show it updating');
+});
+
+test('devices: an update that never finishes is reported once after 6 minutes, and can be tried again', () => {
+  const h = fwReady();
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer();
+  for (let t = 0; t < 360000; t += 5000) { h.advance(5000); h.answer(false); }
+  const st = h.ask();
+  assert.strictEqual(st.firmware.updating, null);
+  assert.ok(/still runs 1\.4\.2/.test(st.firmware.failed), st.firmware.failed);
+  assert.deepStrictEqual(titles(h), ["The Shelly didn't update"]);
+  live(h, 60000);
+  assert.strictEqual(h.notices.length, 1, 'told once');
+  assert.strictEqual(st.firmware.blocked, null, 'Update can be pressed again');
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer();
+  assert.strictEqual(h.updates.length, 2);
+});
+
+test('devices: a refused update, an odd answer or a new address leave nothing behind', () => {
+  let h = fwReady();
+  h.ask({ action: 'fwupdate' }); h.answer();
+  h.fail({ ok: false, status: 500, body: '{"code":-1,"message":"Update in progress"}', error: null }, DUST);
+  let st = h.ask();
+  assert.strictEqual(st.firmware.updating, null);
+  assert.strictEqual(st.firmware.failed, 'The Shelly refused: Update in progress');
+  // nonsense answers
+  h = boot(CFG); h.ver[DUST] = '1.4.2';
+  h.ask(); h.answer(false); h.answer();
+  ['[]', '"x"', '{"stable":5}', '{"stable":{"version":7}}', '{"stable":{"version":""}}', ''].forEach((body) => {
+    h.ask({ action: 'fwcheck' });
+    h.requests.filter((r) => !r.answered && r.url.indexOf('CheckForUpdate') >= 0).forEach((r) => { r.answered = true; r.done({ ok: true, status: 200, body, error: null }); });
+    h.answer();
+    assert.strictEqual(h.ask().firmware.latest, null, body);
+  });
+  // a device with no address has no firmware
+  assert.strictEqual(h.ask({}, 'pump').firmware, null);
+  h.ask({ action: 'fwupdate' }, 'pump');
+  assert.strictEqual(h.updates.length, 0);
+  // a new address while updating
+  h = fwReady();
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer();
+  h.ask({ action: 'save', settings: ACK(Object.assign({}, CFG, { host: '192.168.1.60' })) });
+  st = h.ask();
+  assert.strictEqual(st.firmware.updating, null, 'the new address has its own firmware');
+  assert.strictEqual(st.powerOn, null, 'and its own power-on setting, read afresh');
+  live(h, 400000);
+  assert.deepStrictEqual(h.notices, [], 'no notice about the old Shelly');
+});
+
+test('devices: an old ncSender without http, and requests with nonsense, do nothing', () => {
+  const h = fwReady();
+  ['fwupdate', 'fwcheck', 'devices'].forEach((action) => {
+    [undefined, null, 5, 'nope', '__proto__', 'constructor'].forEach((device) => {
+      vm.runInContext('onRequest(' + JSON.stringify({ action, device }) + ')', h.sb);
+    });
+  });
+  h.answer();
+  assert.strictEqual(h.updates.length, 0, 'no device, no update');
+  const n = boot(CFG, { noHttp: true });
+  assert.deepStrictEqual(JSON.parse(vm.runInContext('JSON.stringify(onRequest({action:"fwupdate",device:"dust"}))', n.sb)), { unsupported: true });
+});
+
+test('devices page: an update is only asked for from "Update now", after the confirmation', () => {
+  const asks = WINDOW_SCRIPT.split("action: 'fwupdate'").length - 1;
+  assert.strictEqual(asks, 1, 'one place sends it');
+  const yes = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf("$('sde-fw-yes').addEventListener"), WINDOW_SCRIPT.indexOf("$('sde-fw-check').addEventListener"));
+  assert.ok(/action: 'fwupdate'/.test(yes) && /if \(confirming !== cur\) return;/.test(yes), 'only from the confirmation of the device shown');
+  const go = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf("$('sde-fw-go').addEventListener"), WINDOW_SCRIPT.indexOf("$('sde-fw-cancel')"));
+  assert.ok(!/ask\(/.test(go), 'Update only opens the confirmation');
+  assert.ok(/Its relay stays off\. Do not start a job until it is back\./.test(WINDOW_SCRIPT), 'the confirmation says what happens');
+  assert.ok(/<button type="button" role="tab" data-page="devices"/.test(WINDOW), 'the Devices page is reached from the top');
 });
 
 let failed = 0;

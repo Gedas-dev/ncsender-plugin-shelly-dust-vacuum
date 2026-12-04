@@ -176,11 +176,94 @@
     #sde-root .sde-tab { flex-basis: calc(50% - 6px); padding: 7px 8px; gap: 6px; } .sde-tab b { font-size: .82rem; } .sde-tab small { font-size: .76rem; }
     .sde-card { padding: 12px; } #sde-root select.sde-input { font-size: 14px; padding-left: 9px; padding-right: 4px; }
   }
+  /* ---------- Devices: laid out like ncSender's own Accessories window ----------
+     The list of Shellys on the left, each with its dot; on the right the one chosen:
+     its name and chips with the Update button, three tiles, then Firmware and Device. */
+  #sde-root .sde-pages { display: flex; gap: 3px; padding: 3px; border-radius: 10px; border: 1px solid var(--sde-border); background: var(--sde-muted); }
+  #sde-root .sde-pages button { font: inherit; font-size: .88rem; font-weight: 600; line-height: 1.2; border: 0; border-radius: 8px; padding: 7px 14px; cursor: pointer; background: transparent; color: var(--sde-text2); box-shadow: none; display: inline-flex; align-items: center; gap: 6px; }
+  #sde-root .sde-pages button[aria-selected="true"] { background: var(--color-surface, #fff); color: var(--sde-text); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+  .sde-pill { flex: none; min-width: 16px; height: 16px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; padding: 0 4px;
+    background: color-mix(in srgb, var(--sde-accent) 20%, transparent); color: var(--sde-accent); }
+  .sde-pill.busy { background: color-mix(in srgb, var(--sde-text2) 18%, transparent); color: var(--sde-text2); }
+  .sde-pill.warn { background: #e0a03022; color: #e0a030; }
+  .sde-view.sde-devs { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 0; align-items: stretch; min-height: 100%;
+  }
+  .sde-body.flush { padding: 0; }
+  .sde-dnav { display: flex; flex-direction: column; gap: 6px; padding: 16px 12px; border-right: 1px solid var(--sde-border); min-width: 0; }
+  #sde-root .sde-dnav button { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; width: 100%; min-width: 0; background: transparent; border: 0; border-radius: 8px;
+    color: var(--sde-text2); font: inherit; font-size: .9rem; text-align: left; cursor: pointer; box-shadow: none; }
+  #sde-root .sde-dnav button:hover { background: color-mix(in srgb, var(--sde-text) 5%, transparent); color: var(--sde-text); }
+  #sde-root .sde-dnav button[aria-selected="true"] { background: linear-gradient(90deg, color-mix(in srgb, var(--sde-accent) 16%, transparent), color-mix(in srgb, var(--sde-accent) 8%, transparent)); color: var(--sde-text); }
+  .sde-dnav span.sde-dname { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sde-dnav button[aria-selected="true"] .sde-dname { font-weight: 600; }
+  .sde-cdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--sde-text2); opacity: .35; }
+  .sde-cdot.on { background: #2ecc71; opacity: 1; } .sde-cdot.warn { background: #e0a030; opacity: 1; } .sde-cdot.bad { background: var(--sde-bad); opacity: 1; }
+  .sde-dmain { min-width: 0; display: flex; flex-direction: column; }
+  .sde-hero { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 18px 22px; border-bottom: 1px solid var(--sde-border); }
+  .sde-hero-text { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .sde-hero h2 { margin: 0; font-size: 1.3rem; }
+  .sde-chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .sde-chip { padding: 4px 10px; border-radius: 999px; font-size: .75rem; font-weight: 600; white-space: nowrap; background: color-mix(in srgb, var(--sde-text2) 16%, transparent); color: var(--sde-text); }
+  .sde-chip.ok { background: rgba(40, 167, 69, .18); color: #1f9d55; } .sde-chip.warn { background: #e0a03022; color: #c07d10; } .sde-chip.off { color: var(--sde-text2); }
+  #sde-root .sde-btn.idle { opacity: .5; background: var(--sde-muted); color: var(--sde-text); }
+  #sde-root .sde-hero .sde-btn { min-height: 44px; padding: 0 18px; }
+  .sde-dpanel { display: flex; flex-direction: column; gap: 16px; padding: 18px 22px; }
+  .sde-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; }
+  .sde-tile { display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; min-height: 104px; padding: 16px 20px; border: 1px solid var(--sde-border); border-radius: 8px; background: var(--color-surface, #fff); }
+  .sde-tile i { font-style: normal; font-size: .75rem; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--sde-text2); }
+  .sde-tile b { font-size: 1.55rem; line-height: 1.15; }
+  .sde-tile small { font-size: .9rem; color: var(--sde-text2); min-height: 1.2em; }
+  .sde-tile i, .sde-tile b, .sde-tile small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sde-tile.ok b { color: #1f9d55; } .sde-tile.off b { color: var(--sde-text2); } .sde-tile.bad b { color: var(--sde-bad); }
+  .sde-tile small.accent { color: var(--sde-accent); font-weight: 600; }
+  .sde-dcards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+  .sde-dcard { background: var(--color-surface, #fff); border: 1px solid var(--sde-border); border-radius: 8px; padding: 14px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+  .sde-dcard-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .sde-dcard h3 { margin: 0; font-size: .95rem; }
+  #sde-root .sde-dcard .sde-btn { padding: 7px 12px; font-size: .85rem; }
+  .sde-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px 20px; }
+  .sde-f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .sde-f i { font-style: normal; font-size: .72rem; font-weight: 600; letter-spacing: .02em; color: var(--sde-text2); text-transform: uppercase; }
+  .sde-f span { font-size: .95rem; line-height: 1.3; overflow-wrap: break-word; }
+  .sde-f span.mono { font-family: var(--font-mono, ui-monospace, Menlo, monospace); font-size: .82rem; }
+  .sde-note { margin: 0; font-size: .86rem; line-height: 1.45; color: var(--sde-text2); }
+  .sde-note.warn { color: #c07d10; } .sde-note.bad { color: var(--sde-bad); } .sde-note.good { color: #1f9d55; font-weight: 600; }
+  .sde-confirm { border: 1px solid var(--sde-border); border-left: 4px solid var(--sde-accent); border-radius: 8px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .sde-confirm b { font-size: 1.02rem; }
+  .sde-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+  /* While a Shelly updates: a turning ring and three steps, as in Accessories. */
+  .sde-run { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; padding: 18px; border: 1px solid var(--sde-border); border-radius: 8px; }
+  .sde-ring { position: relative; width: 132px; height: 132px; flex: none; }
+  .sde-ring::before { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 8px solid color-mix(in srgb, var(--sde-text2) 20%, transparent); border-top-color: var(--sde-accent); animation: sde-ring 1.1s linear infinite; }
+  .sde-ring.done::before { animation: none; border-color: #2ecc71; }
+  .sde-ring span { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .sde-ring small { font-size: .75rem; font-weight: 500; color: var(--sde-text2); }
+  @keyframes sde-ring { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .sde-ring::before { animation: none; } }
+  .sde-steps { flex: 1 1 260px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .sde-step { display: flex; gap: 12px; align-items: flex-start; color: var(--sde-text2); }
+  .sde-step em { font-style: normal; width: 26px; height: 26px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: .8rem; font-weight: 700; border: 2px solid var(--sde-border); }
+  .sde-step b { display: block; color: inherit; font-size: .95rem; } .sde-step small { display: block; font-size: .82rem; }
+  .sde-step.now { color: var(--sde-text); } .sde-step.now em { border-color: var(--sde-accent); color: var(--sde-accent); }
+  .sde-step.done em { background: #2ecc71; border-color: #2ecc71; color: #fff; }
+  @media (max-width: 900px), (orientation: portrait) { .sde-dcards { grid-template-columns: minmax(0, 1fr); } }
+  /* Narrow: the list becomes a row across the top, as the settings tabs do. */
+  @media (max-width: 700px) {
+    .sde-view.sde-devs { grid-template-columns: minmax(0, 1fr); }
+    .sde-dnav { flex-direction: row; flex-wrap: wrap; border-right: 0; border-bottom: 1px solid var(--sde-border); padding: 10px 12px; }
+    #sde-root .sde-dnav button { flex: 1 1 calc(50% - 6px); width: auto; }
+    .sde-hero, .sde-dpanel { padding-left: 14px; padding-right: 14px; }
+    .sde-ring { width: 104px; height: 104px; }
+  }
 </style>
 
 <div class="sde" id="sde-root">
   <div class="sde-head">
     <div><span class="sde-eyebrow">Shelly relays</span><span class="sde-title">Dust &amp; Vacuum</span></div>
+    <div class="sde-pages" id="sde-pages" role="tablist" hidden>
+      <button type="button" role="tab" data-page="settings" aria-selected="true">Settings</button>
+      <button type="button" role="tab" data-page="devices" aria-selected="false">Devices<span class="sde-pill" id="sde-pages-pill" hidden></span></button>
+    </div>
   </div>
 
   <div class="sde-tabs" id="sde-tabs" role="tablist" hidden></div>
@@ -209,6 +292,40 @@
           <button class="sde-btn" id="sde-ack-ok" type="button">I have checked the amps: save</button>
         </div>
         <span class="sde-hint">Asked once for each new Shelly address. The relays and their limits are listed in the plugin's README on GitHub.</span>
+      </div>
+    </div>
+
+    <div class="sde-view sde-devs" data-view="devices" hidden>
+      <nav class="sde-dnav" id="sde-dnav" role="tablist" aria-label="Shellys"></nav>
+      <div class="sde-dmain">
+        <div class="sde-hero">
+          <div class="sde-hero-text"><h2 id="sde-dtitle"></h2><div class="sde-chips" id="sde-chips"></div></div>
+          <button class="sde-btn" id="sde-fw-go" type="button">Update</button>
+        </div>
+        <div class="sde-dpanel">
+          <div class="sde-confirm" id="sde-fw-confirm" hidden>
+            <b id="sde-fw-confirm-title"></b>
+            <p class="sde-note" id="sde-fw-confirm-text"></p>
+            <div class="sde-confirm-actions">
+              <button class="sde-btn sec" id="sde-fw-cancel" type="button">Cancel</button>
+              <button class="sde-btn" id="sde-fw-yes" type="button">Update now</button>
+            </div>
+          </div>
+          <div class="sde-run" id="sde-fw-run" hidden></div>
+          <div class="sde-tiles" id="sde-tiles"></div>
+          <div class="sde-dcards">
+            <section class="sde-dcard">
+              <div class="sde-dcard-head"><h3>Firmware</h3><button class="sde-btn sec" id="sde-fw-check" type="button">Check now</button></div>
+              <div class="sde-grid" id="sde-fw-grid"></div>
+              <p class="sde-note" id="sde-fw-note"></p>
+            </section>
+            <section class="sde-dcard">
+              <div class="sde-dcard-head"><h3>Device</h3></div>
+              <div class="sde-grid" id="sde-dev-grid"></div>
+              <p class="sde-note" id="sde-dev-note"></p>
+            </section>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -343,6 +460,9 @@
   var savedAt = 0;
   var saveError = null;   // why the last Save was refused
   var asking = null;      // the devices whose new address waits for the amps notice to be confirmed
+  var page = 'settings';  // 'settings' or 'devices'
+  var confirming = null;  // the device whose update waits for "Update now"
+  var updateAsked = {};   // Update now was pressed for this Shelly in this window: show how it ends
   // The controller's outputs: how many, which have a switch already, which another plugin uses.
   var ports = { count: 0, switches: {}, taken: {}, aux: [] };
   // The main-screen switch of each device (an entry in ncSender's Auxiliary Outputs),
@@ -361,6 +481,8 @@
     Array.prototype.forEach.call(root.querySelectorAll('.sde-view'), function (v) { v.hidden = v.getAttribute('data-view') !== name; });
     // Close stays in the bottom bar on every view; Save belongs to the settings only.
     $('sde-save').hidden = $('sde-saved').hidden = $('sde-tabs').hidden = name !== 'main';
+    $('sde-pages').hidden = name !== 'main' && name !== 'devices';
+    root.querySelector('.sde-body').classList.toggle('flush', name === 'devices');
   }
 
   // Rebuilding a list under a finger loses the tap, so only touch the DOM on a real change.
@@ -805,7 +927,143 @@
     }).join('') : '<div><span class="sde-hint">Nothing switched yet.</span></div>');
 
     renderSave();
-    show(asking ? 'ack' : 'main');
+    renderPages();
+    if (page === 'devices' && !asking) { renderDevices(); show('devices'); }
+    else show(asking ? 'ack' : 'main');
+  }
+
+  /* ---------- Devices ---------- */
+
+  var POWER_ON = { off: 'Stays off', on: 'Switches on', restore_last: 'As it was before', match_input: 'Follows its switch input' };
+
+  function askedKey(key) { return st.devices[key].settings.host.toLowerCase(); }
+  function fwOf(key) { return st.devices[key].firmware; }
+  function hasUpdate(key) { var f = fwOf(key); return !!(f && f.latest && !f.updating); }
+  function online(key) { var d = st.devices[key]; return !!d.settings.host && d.relay.reachable === true; }
+
+  function renderPages() {
+    Array.prototype.forEach.call($('sde-pages').querySelectorAll('button'), function (b) { b.setAttribute('aria-selected', b.getAttribute('data-page') === page ? 'true' : 'false'); });
+    var busy = st.order.some(function (key) { var f = fwOf(key); return f && f.updating; });
+    var any = st.order.some(hasUpdate);
+    var pill = $('sde-pages-pill');
+    pill.hidden = !busy && !any;
+    cls(pill, 'sde-pill' + (busy ? ' busy' : ''));
+    text(pill, busy ? '…' : '↑');
+  }
+
+  /** One row of the list: its dot says whether the Shelly answers, its badge whether it wants something. */
+  function navRow(key) {
+    var d = st.devices[key], f = fwOf(key), r = d.relay;
+    var dot = !d.settings.host ? '' : r.reachable === true ? (r.faults && r.faults.length ? ' warn' : ' on') : (r.reachable === false ? ' bad' : '');
+    var pill = f && f.updating ? '<span class="sde-pill busy">…</span>' : hasUpdate(key) ? '<span class="sde-pill">↑</span>' : '';
+    return '<button type="button" role="tab" data-key="' + key + '" aria-selected="' + (key === cur ? 'true' : 'false') + '">' +
+      '<span class="sde-cdot' + dot + '"></span><span class="sde-dname">' + esc(d.title) + '</span>' + pill + '</button>';
+  }
+
+  function field(label, value, mono) {
+    return '<div class="sde-f"><i>' + esc(label) + '</i><span' + (mono ? ' class="mono"' : '') + '>' + (value == null || value === '' ? '—' : esc(value)) + '</span></div>';
+  }
+  function tile(label, value, sub, kind, subKind) {
+    return '<div class="sde-tile' + (kind ? ' ' + kind : '') + '"><i>' + esc(label) + '</i><b>' + esc(value) + '</b><small' + (subKind ? ' class="' + subKind + '"' : '') + '>' + esc(sub || '') + '</small></div>';
+  }
+  function v(x) { return x ? 'v' + x : '—'; }
+  function sharedWith(key) {
+    var h = st.devices[key].settings.host.toLowerCase();
+    return st.order.filter(function (k) { return k !== key && st.devices[k].settings.host && st.devices[k].settings.host.toLowerCase() === h; })
+      .map(function (k) { return st.devices[k].title.toLowerCase(); });
+  }
+
+  function renderDevices() {
+    html($('sde-dnav'), st.order.map(navRow).join(''));
+    var key = cur, d = st.devices[key], r = d.relay, f = fwOf(key), dev = d.device, hasHost = !!d.settings.host;
+    var s = stateOf(key);
+    text($('sde-dtitle'), d.title);
+
+    // Chips: connection, what it is, its firmware.
+    var conn = !hasHost ? ['Not set up', 'off'] : r.reachable === true ? ['Connected', 'ok'] : r.reachable === false ? ['Offline', 'warn'] : ['Checking…', 'off'];
+    var chips = '<span class="sde-chip ' + conn[1] + '">' + conn[0] + '</span>';
+    if (dev && (dev.app || dev.model)) chips += '<span class="sde-chip">' + esc(dev.app || dev.model) + '</span>';
+    if (f && f.current) chips += '<span class="sde-chip">Firmware ' + esc(f.current) + '</span>';
+    html($('sde-chips'), chips);
+
+    // The Update button: always there, as in Accessories; it looks idle when there is nothing to do.
+    var go = $('sde-fw-go');
+    var can = !!(f && f.latest && !f.updating && !f.blocked);
+    go.hidden = !hasHost;
+    text(go, f && f.updating ? 'Updating…' : f && f.latest ? 'Update to v' + f.latest : f && !f.error && !f.checking && f.checkedSecAgo !== null ? 'Up to date' : 'Update');
+    go.disabled = !can;
+    cls(go, 'sde-btn' + (can ? '' : ' idle'));
+    go.title = f && f.latest && f.blocked ? f.blocked : '';
+
+    // The confirmation, and the update running.
+    if (confirming && (confirming !== key || !can)) confirming = null;
+    $('sde-fw-confirm').hidden = confirming !== key;
+    if (confirming === key) {
+      var others = sharedWith(key);
+      text($('sde-fw-confirm-title'), "Update this Shelly to " + f.latest + '?');
+      text($('sde-fw-confirm-text'), 'The Shelly downloads the update from the internet and restarts to install it. That takes a minute or two. Its relay stays off. Do not start a job until it is back.'
+        + (others.length ? ' This Shelly also switches the ' + others.join(' and the ') + ': both are offline while it restarts.' : ''));
+    }
+    renderRun(key, d, f);
+
+    // Tiles: connection, firmware, the relay.
+    var tiles = tile('Connection', conn[0], hasHost ? d.settings.host : 'Set it up under Settings', conn[1] === 'ok' ? 'ok' : (conn[1] === 'warn' ? 'bad' : 'off'));
+    tiles += tile('Firmware', f && f.current ? 'v' + f.current : '—',
+      !f || (r.reachable === false && !f.updating) ? '' : f.updating ? 'Updating to v' + f.updating.to : f.latest ? 'Latest v' + f.latest : (f.checking ? 'Checking for updates…' : f.error ? 'Latest version unknown' : (f.checkedSecAgo !== null ? 'Up to date' : '')),
+      '', f && f.latest && !f.updating ? 'accent' : '');
+    var relaySub = !hasHost ? '' : (d.limit ? 'Up to ' + amps(d.limit.amps) + ' · ' : '') + 'channel ' + d.settings.channel;
+    tiles += tile('Relay', !hasHost || r.reachable === false ? '—' : s.head, relaySub, s.on && !s.pending ? 'ok' : 'off');
+    html($('sde-tiles'), tiles);
+
+    // Firmware card.
+    html($('sde-fw-grid'), field('Installed', f ? v(f.current) : '—') + field('Latest', f ? (f.latest ? v(f.latest) : f.checkedSecAgo !== null && !f.error ? v(f.current) : '—') : '—'));
+    $('sde-fw-check').disabled = !hasHost || !!(f && (f.checking || f.updating));
+    var note = '', kind = '';
+    if (!hasHost) note = 'Enter this Shelly’s address under Settings first.';
+    else if (f.updating) note = 'Updating. The relay stays off until it is back.';
+    else if (f.failed && updateAsked[askedKey(key)]) { note = f.failed; kind = 'bad'; }
+    else if (f.done && f.done.secAgo < 600) { note = 'Updated to ' + f.done.to + '.'; kind = 'good'; }
+    else if (r.reachable === false) note = 'Connect this Shelly to see its firmware.';
+    else if (f.checking) note = 'Asking Shelly for updates…';
+    else if (f.error) { note = f.error; kind = 'warn'; }
+    else if (f.latest && f.blocked) { note = f.blocked; kind = 'warn'; }
+    else if (f.latest) note = 'Version ' + f.latest + ' is ready. The Shelly downloads it by itself and restarts.';
+    else if (f.checkedSecAgo !== null) note = 'Up to date. Checked ' + ago(st.now - f.checkedSecAgo * 1000).toLowerCase() + '.';
+    if (hasHost && f.shared && !f.updating) note += (note ? ' ' : '') + 'This Shelly also switches the ' + sharedWith(key).join(' and the ') + ': its firmware is for both.';
+    cls($('sde-fw-note'), 'sde-note' + (kind ? ' ' + kind : ''));
+    text($('sde-fw-note'), note);
+
+    // Device card.
+    var temp = typeof r.tempC === 'number' && r.reachable !== false ? Math.round(r.tempC) + ' °C' + (typeof r.tempF === 'number' ? ' (' + Math.round(r.tempF) + ' °F)' : '') : '';
+    html($('sde-dev-grid'), !hasHost ? '' :
+      field('Address', d.settings.host, true) + field('Relay channel', String(d.settings.channel)) +
+      field('Model', dev ? [dev.app, dev.model].filter(Boolean).join(' · ') : '') + field('Generation', dev && dev.gen ? 'Gen' + dev.gen : '') +
+      field('Device ID', dev && dev.id, true) + field('MAC', dev && dev.mac, true) +
+      field('Switches up to', d.limit ? limitWords(d.limit) : (dev ? 'Not known: see its label' : '')) +
+      field('After a power cut', d.powerOn ? POWER_ON[d.powerOn] || d.powerOn : '') +
+      field('Relay temperature', temp));
+    text($('sde-dev-note'), !hasHost ? 'This device has no Shelly yet. Open Settings, choose ' + d.title.toLowerCase() + ', and enter its address.'
+      : d.powerOn === 'on' ? 'This relay switches on by itself whenever the Shelly gets power. For a machine that is usually not wanted: set it to Off in the Shelly app.' : '');
+    cls($('sde-dev-note'), 'sde-note' + (d.powerOn === 'on' ? ' warn' : ''));
+  }
+
+  /** While a Shelly updates, and right after: a ring with the time it has taken, and the steps. */
+  function renderRun(key, d, f) {
+    var el = $('sde-fw-run');
+    var done = f && f.done && f.done.secAgo < 600 && updateAsked[askedKey(key)];
+    if (!f || (!f.updating && !done)) { el.hidden = true; return; }
+    el.hidden = false;
+    var u = f.updating;
+    var away = d.relay.reachable === false;
+    var steps = [
+      { t: 'Sent to the Shelly', n: 'It downloads version ' + (u ? u.to : f.done.to) + ' by itself.', st: 'done' },
+      { t: 'Installing', n: 'The Shelly keeps working while it installs.', st: u ? (away ? 'done' : 'now') : 'done' },
+      { t: 'Restarting', n: u ? 'It is offline for a moment.' : 'Back with version ' + f.done.to + '.', st: u ? (away ? 'now' : '') : 'done' }
+    ];
+    var secs = u ? u.secs : null;
+    html(el, '<div class="sde-ring' + (u ? '' : ' done') + '"><span>' + (u ? (secs < 60 ? secs + ' s' : Math.floor(secs / 60) + ':' + ('0' + secs % 60).slice(-2)) : '✓') +
+      '<small>' + (u ? 'usually 1–2 min' : 'Done') + '</small></span></div><div class="sde-steps">' +
+      steps.map(function (x, i) { return '<div class="sde-step ' + x.st + '"><em>' + (x.st === 'done' ? '✓' : i + 1) + '</em><span><b>' + esc(x.t) + '</b><small>' + esc(x.n) + '</small></span></div>'; }).join('') + '</div>');
   }
 
   var FAULTS = { overtemp: 'it is too hot', overpower: 'too much power', overcurrent: 'too much current', overvoltage: 'mains voltage too high', undervoltage: 'mains voltage too low' };
@@ -932,6 +1190,33 @@
     doSave();
   });
 
+  $('sde-pages').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('button[data-page]') : null;
+    if (!b || !forms) return;
+    var next = b.getAttribute('data-page');
+    if (next === page) return;
+    if (page === 'settings') read();      // keep what was typed
+    page = next; confirming = null;
+    if (page === 'settings') fillInputs();
+    render();
+    if (page === 'devices') ask({ action: 'devices' });
+  });
+  $('sde-dnav').addEventListener('click', function (ev) {
+    var b = ev.target.closest ? ev.target.closest('button[data-key]') : null;
+    var key = b ? b.getAttribute('data-key') : null;
+    if (!key || key === cur) return;
+    cur = key; confirming = null;
+    render();
+  });
+  $('sde-fw-go').addEventListener('click', function () { var f = fwOf(cur); if (f && f.latest && !f.blocked && !f.updating) { confirming = cur; render(); } });
+  $('sde-fw-cancel').addEventListener('click', function () { confirming = null; render(); });
+  $('sde-fw-yes').addEventListener('click', function () {
+    if (confirming !== cur) return;
+    confirming = null; updateAsked[askedKey(cur)] = true;
+    ask({ action: 'fwupdate', device: cur }).then(soon);
+  });
+  $('sde-fw-check').addEventListener('click', function () { ask({ action: 'fwcheck', device: cur }).then(soon); });
+
   $('sde-ack-back').addEventListener('click', function () { asking = null; render(); });
   $('sde-ack-ok').addEventListener('click', function () {
     if (!asking || !forms) return;
@@ -964,7 +1249,7 @@
   var beats = 0;
   var timer = setInterval(function () {
     if (!document.body.contains(root)) return clearInterval(timer);
-    ask({});
+    ask(page === 'devices' ? { action: 'devices' } : {});
     // A switch may be added in Settings while this window is open.
     if (++beats % 5 === 0 && document.activeElement !== $('sde-pin')) loadPorts();
   }, 1000);

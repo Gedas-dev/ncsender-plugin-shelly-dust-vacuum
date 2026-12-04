@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.7.3** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.8.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. No cloud, no Home Assistant. Set up only the ones you have.
 
@@ -58,6 +58,20 @@ All are off until you turn them on.
 - **When a job starts:** a notice, or a paused job, if a device you switch yourself is off.
 - **Wait after switching on** (mist coolant only): the job dwells for up to 10 seconds after M7. Never use it on a laser: a pause with the beam on burns the work.
 
+#### Devices and firmware updates
+
+**Devices**, at the top of the window, lists every Shelly the way ncSender's own Accessories window lists its devices: a green dot when it answers, and an arrow when Shelly has a newer firmware for it. For the one you choose it shows its connection, the firmware it runs and the latest one, and its address, model, ID, limit, temperature and what it does after a power cut.
+
+**Update** asks the Shelly to download the latest stable firmware from the internet and install it. The Shelly restarts, which takes a minute or two. To keep the machine safe the update is only offered while:
+
+- the device is off, and so is anything else on the same Shelly;
+- no job is running or paused;
+- the relay is not set to switch on by itself when it powers up (set that to Off in the Shelly app if it is).
+
+The Shelly needs the internet to check for and download updates. ncSender only asks it, and never more than every 6 hours while the page is open.
+
+![The Devices page: the Shellys listed on the left with their dots, the dust extractor and the mist coolant marked with an update. The mist coolant is chosen, Update to v1.5.1 is confirmed, and the page counts up while the Shelly installs and restarts, then shows it back on 1.5.1.](docs/devices.gif)
+
 #### Wiring
 
 ![Wiring a Shelly 1 (Gen3 or Gen4) and a Shelly 1 Mini (Gen3 or Gen4) in EU cable colours, with the terminals in the same order as on each device: brown live to L and I, O to the load, blue neutral, green-yellow earth straight to the load. SW is not used.](docs/wiring.png)
@@ -112,7 +126,7 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
   ![The CoreS3 Lite screen: the vacuum pump starts and the vacuum rises, then the dust extractor starts and its amps climb to 7.2 A of an 8 A relay, turning orange](docs/shop-screen.gif)
 
 - In a macro, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
-- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the job pause and the load warnings of a metering relay have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the job pause, the load warnings of a metering relay and the firmware updates have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 
