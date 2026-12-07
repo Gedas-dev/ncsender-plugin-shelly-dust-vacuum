@@ -2338,13 +2338,16 @@ test('the pictures always move, and only the state card says whether a device ru
   assert.ok(order.every((n, i) => n > 0 && (i === 0 || n > order[i - 1])), 'not set up, switching and unreachable are all ruled out first');
 });
 
-test('Close is a big button at the top right, as in every plugin, and is there on every view', () => {
+test('Close is at the top right, the same size as every other button, as in every plugin, and is there on every view', () => {
   const head = WINDOW.slice(WINDOW.indexOf('<div class="sde-head">'), WINDOW.indexOf('<div class="sdu-upd"'));    // the update banner follows the head
   assert.ok(WINDOW.indexOf('<div class="sdu-upd"') < WINDOW.indexOf('<div class="sde-tabs"'), 'the update banner sits just under the top bar');
   const foot = WINDOW.slice(WINDOW.indexOf('<div class="sde-foot"'), WINDOW.indexOf('<script>'));
   assert.deepStrictEqual((head.match(/<button[^>]*>/g) || []).map((b) => (/data-page="(\w+)"/.exec(b) || /id="([\w-]+)"/.exec(b))[1]), ['sde-sum', 'settings', 'devices', 'sde-close'], 'the name and its status line, then Settings | Devices, then Close');
   assert.ok(/class="sde-btn sde-close"/.test(head) && !/sde-close" [^>]*hidden/.test(head), 'a full button, never hidden');
-  assert.ok(/\.sde-btn\.sde-close \{[^}]*min-height: 44px/.test(WINDOW_STYLE), 'big enough to hit');
+  // One button size in the whole window: no rule gives Close, or any other single button, a size of its own.
+  assert.ok(!/sde-close[^{}]*\{[^}]*(min-height|padding|font-size|height|width)\s*:/.test(WINDOW_STYLE), 'Close has the standard button size');
+  assert.ok(!/\.sde-btn[^{}]*\{[^}]*min-height\s*:/.test(WINDOW_STYLE), 'no button is made taller than the others');
+  assert.ok(/#sde-root \.sde-btn \{[^}]*font-size: \.92rem;[^}]*padding: 10px 16px;/.test(WINDOW_STYLE), 'the standard button');
   assert.ok(foot.indexOf('id="sde-save"') > 0 && foot.indexOf('id="sde-close"') < 0, 'Save stays at the bottom');
   assert.strictEqual((WINDOW.match(/id="sde-close"/g) || []).length, 1);
   assert.ok(!/\$\('sde-close'\)\.hidden|\.sde-head\[hidden\]|\$\('sde-head'\)/.test(WINDOW_SCRIPT), 'nothing hides the top bar, so the window can always be closed');

@@ -2,7 +2,7 @@
 
 ### Shelly Dust & Vacuum for ncSender
 
-**Version 0.10.0** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
+**Version 0.10.1** · [Download the latest release](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest)
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **dust extractor**, a **vacuum pump**, **mist coolant** and a laser's **air assist** through Shelly relays (Gen2 or newer) on your network. A low-voltage mist pump or air valve can run on Francis's [ncWirelessIO](https://docs.ncsender.xyz/accessories/ncwirelessio/) board instead. No cloud, no Home Assistant. Set up only the ones you have.
 
