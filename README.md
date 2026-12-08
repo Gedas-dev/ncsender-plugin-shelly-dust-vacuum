@@ -6,7 +6,7 @@
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a dust extractor, a vacuum pump, mist coolant and a laser's air assist through Shelly relays on your network.
 
-![The plugin window going through its four tabs: dust extractor, vacuum pump, mist coolant and air assist, each with its settings and its switch](docs/window.gif)
+![The Shelly Dust & Vacuum window: four devices, switching by hand with live amps, the relay test, a Wireless I/O output, finding Shellys, and the Devices page with a firmware update](docs/window.gif)
 
 ## What it does
 
