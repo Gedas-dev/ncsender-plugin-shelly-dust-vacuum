@@ -155,7 +155,7 @@ These are Shelly's own figures. **Do your own research before you buy or wire an
   ![The CoreS3 Lite screen: the vacuum pump starts and the vacuum rises, then the dust extractor starts and its amps climb to 7.2 A of an 8 A relay, turning orange](docs/shop-screen.gif)
 
 - In a macro, `(PLUGIN:com.community.shellydustextractor:out dust 1)` switches the extractor on and `... 0)` off; use `pump`, `mist` or `air` for the others.
-- The dust extractor and its switch are tested on a real machine. Mist coolant, air assist, the Wireless I/O board, the job pause, the load warnings of a metering relay, the firmware updates and Update now have only been tested against a simulated ncSender: try them on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
+- Try a new setup on an air cut first. Reports are welcome in [Issues](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/issues).
 
 #### License
 

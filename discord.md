@@ -3,4 +3,3 @@
 • The dust extractor and the vacuum pump always use a Shelly: they run on mains
 • An output the Pneumatic ATC uses for its tool clamp is never offered or switched
 • **Update from the window:** when a new version is out, the plugin window says so, shows what's new, and **Update now** installs it. Your settings are kept, and it waits while a job runs
-Tested in simulation so far. Reports welcome.
