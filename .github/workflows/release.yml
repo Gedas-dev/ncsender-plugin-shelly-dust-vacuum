@@ -15,6 +15,7 @@ on:
       - 'latest_release.md'
       - '.github/workflows/release.yml'
       - 'discord.md'
+      - 'docs/*.pdf'
   workflow_dispatch:
     inputs:
       announce:
@@ -68,6 +69,7 @@ jobs:
           cp -r plugin/. "tmp/$ID/"
           (cd tmp && zip -r "../dist/${ID}_${TAG}.zip" "$ID")
           ls -lh dist/
+          cp docs/Shelly-Dust-Vacuum-Guide.pdf dist/
 
       - name: Create or update release
         id: release

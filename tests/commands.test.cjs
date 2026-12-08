@@ -3058,6 +3058,19 @@ const UPD_CASES = [
 ];
 const UPD_HTML = require('fs').readFileSync(require('path').join(__dirname, '..', 'plugin', 'config.html'), 'utf8');
 UPD_CASES.forEach(([name, fn]) => test('update from the window: ' + name, () => fn(updWorld(UPD_HTML, 'sdu', 'sde-close'), (c, what) => { if (!c) throw new Error(what || 'condition is false'); })));
+test('README and guide: the README is short and links the guide, and the guide (PDF) was built for this version', () => {
+  const fsG = require('fs'), pathG = require('path'), root = pathG.join(__dirname, '..');
+  const version = JSON.parse(fsG.readFileSync(pathG.join(root, 'plugin', 'manifest.json'), 'utf8')).version;
+  const readme = fsG.readFileSync(pathG.join(root, 'README.md'), 'utf8');
+  assert.ok(readme.includes('**Version ' + version + '**'), 'the README names version ' + version);
+  assert.ok(readme.includes('(docs/Shelly-Dust-Vacuum-Guide.pdf)') && readme.split(/\s+/).length < 650, 'the README links the guide and stays short');
+  assert.strictEqual((readme.match(/!\[[^\]]*\]\([^)]*\.gif/g) || []).length, 1, 'one animation in the README');
+  const pdf = fsG.readFileSync(pathG.join(root, 'docs', 'Shelly-Dust-Vacuum-Guide.pdf')).toString('latin1');
+  assert.ok(pdf.slice(0, 5) === '%PDF-' && pdf.includes(' ' + version + ': setup and use)'), 'the PDF was built for version ' + version + ' (python3 docs/guide/build.py)');
+  const everything = readme + fsG.readFileSync(pathG.join(root, 'docs', 'guide', 'guide.md'), 'utf8') + fsG.readFileSync(pathG.join(root, 'latest_release.md'), 'utf8');
+  assert.ok(!/tested in simulation|simulated ncSender|not (yet )?(been )?run on a real/i.test(everything), 'no test-status notes in what users read');
+});
+
 test('update from the window: only Update now installs, and only after asking about the job', () => {
   const code = UPD_HTML.slice(UPD_HTML.indexOf('// ---- Update this plugin from its own window'));
   const posts = code.split("method: 'POST'").length - 1;
