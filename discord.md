@@ -1,5 +1,8 @@
-**Shelly Dust & Vacuum 0.10.0: mist and air on the Wireless I/O board, and Update from the window**
-• **Mist coolant** and **air assist** can now run on an output of Francis's **ncWirelessIO** board instead of a Shelly, for a low-voltage mist pump or air valve (5, 12 or 24 V, about 0.8 A). Pick OUT1 to OUT4, confirm once that it is low voltage, and it switches with M7, M9 and the laser as before
-• The dust extractor and the vacuum pump always use a Shelly: they run on mains
-• An output the Pneumatic ATC uses for its tool clamp is never offered or switched
-• **Update from the window:** when a new version is out, the plugin window says so, shows what's new, and **Update now** installs it. Your settings are kept, and it waits while a job runs
+**No more switching off during the cut**
+• A dust extractor or vacuum pump that switches automatically now stays on until the cut is really done. Before, it could go off early after a pause or an open door near the end of a job, or in a short program
+• **Mist and air assist** go off when the program reaches the stop code, not a few seconds too early
+• **Pause the job if it stops running** now also notices a device that goes off while the job is paused
+• A **Check run** no longer switches off a device that is running
+• On a **two-channel Shelly**, the amps of both channels are added up and checked together
+
+Your settings are kept. If you use automatic switching, please update.
