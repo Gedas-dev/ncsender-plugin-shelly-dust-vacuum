@@ -486,7 +486,7 @@
           <label class="sde-field">Switch off
             <select class="sde-input" id="sde-offmode">
               <option value="rest">When the machine has stopped</option>
-              <option value="now">Right at the stop code</option>
+              <option value="now">At the program's stop code</option>
             </select>
           </label>
           <label class="sde-field">Keep running afterwards
@@ -1086,12 +1086,13 @@
     else if (r.switching === null && (r.reachable === false || r.output === null)) sub = '';
     else if (r.switching === null && r.output === true) {
       if (d.offInSec !== null) sub = 'Switches off in ' + d.offInSec + ' s';
-      else if (d.stopping) sub = 'Switches off once the machine has stopped moving';
+      else if (d.stopping) sub = d.settings.offMode === 'now' ? 'Switches off when the program reaches the stop code' : 'Switches off once the machine has stopped moving';
     }
     cls($('sde-dot'), 'sde-dot' + s.dot);
     text($('sde-headline'), s.head);
     text($('sde-sub'), sub);
-    $('sde-on').disabled = $('sde-off').disabled = !hasHost;
+    $('sde-off').disabled = !hasHost;
+    $('sde-on').disabled = !hasHost || !!(d.firmware && d.firmware.updating);   // its Shelly restarts for the update
     $('sde-on').setAttribute('aria-pressed', s.on ? 'true' : 'false');
     $('sde-off').setAttribute('aria-pressed', s.off ? 'true' : 'false');
     cls($('sde-on'), s.pending && s.on ? 'pending' : '');
@@ -1122,7 +1123,7 @@
       auto = 'Off: only you switch it, with its switch or here.';
     } else {
       auto = f.trigger === 'job' ? 'It runs from the start of every job to its end, plus the seconds above.'
-        : f.offMode === 'now' ? 'It switches off when the stop code is sent, plus the seconds above. That code is sent a little ahead of the cut: add a few seconds if it goes off early.'
+        : f.offMode === 'now' ? 'It switches off when the program reaches the stop code, plus the seconds above.'
         : 'It switches off once the machine has stopped moving, plus the seconds above' + (cur === 'dust' ? ' to clear the hose.' : '.');
       if (f.trigger === 'laser') auto += ' The laser trigger needs ncSender Pro in laser mode. Otherwise let your laser program send M8 for air, and choose Flood coolant here.';
       if (d.canWait && coolant && f.startWaitSec > 0) auto += ' The job waits ' + f.startWaitSec + ' s after the start code (a G4 dwell), so ' + w.it + ' is there before the cut. Do not use the wait on a laser: a pause with the beam on burns the work.';
@@ -1147,7 +1148,7 @@
     text($('sde-watchdog-out'), wmsg);
     $('sde-guard').setAttribute('aria-checked', f.guard ? 'true' : 'false');
     text($('sde-guard-out'), cur === 'pump'
-      ? 'If the pump goes off while a job is cutting, the job is paused (feed hold) within a few seconds and you are told.'
+      ? 'If the pump goes off while a job is cutting, the job is paused (feed hold) within a few seconds and you are told. If its Shelly can\'t be reached, you are told and the job goes on.'
       : 'If ' + w.it + " doesn't start, or goes off while a job is cutting, the job is paused (feed hold) and you are told. Resume once it runs again.");
     // Checking at job start is for a device you switch yourself.
     $('sde-needed-row').hidden = f.enabled;

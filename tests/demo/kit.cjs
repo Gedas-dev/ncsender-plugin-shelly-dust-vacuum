@@ -37,7 +37,9 @@ function kit(page, opt) {
     await watch(after === undefined ? 0.5 : after); await snap(0.4);
   }
   async function choose(sel, value) { await pointAt(sel); await page.selectOption(sel, value); await watch(0.4); await snap(0.5); }
-  function gif(out, width, fps) {
+  // slow: every frame is shown this much longer than it was recorded.
+  function gif(out, width, fps, slow) {
+    frames.forEach((f) => { f[1] *= slow || 1; });
     const list = frames.map(([f, d]) => "file '" + f + "'\nduration " + d).join('\n') + "\nfile '" + frames[frames.length - 1][0] + "'\n";
     fs.writeFileSync(path.join(TMP, 'list.txt'), list);
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', path.join(TMP, 'list.txt'),

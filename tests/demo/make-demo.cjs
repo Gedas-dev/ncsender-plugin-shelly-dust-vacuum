@@ -2,7 +2,7 @@
 const { open, backend, chromium } = require('./lib.cjs');
 const { kit } = require('./kit.cjs');
 (async () => {
-  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+  const browser = await chromium.launch({ channel: 'chrome' });
   const be = backend(); be.installMs = 4000; be.downMs = 5000;
   Object.values(be.shellys).forEach((s) => { s.on = false; });
   const { page, errors } = await open(browser, 1440, 900, false, be);
@@ -11,6 +11,12 @@ const { kit } = require('./kit.cjs');
   for (const key of ['pump', 'mist', 'air', 'dust']) { await k.click('.sde-tab[data-key="' + key + '"]', 0.5); await k.hold(1.0); }
   await k.caption('Switch by hand, with live amps'); await k.click('#sde-on', 2.4); await k.hold(1.6);
   await k.click('#sde-off', 1.6); await k.hold(1.0);
+  await k.caption('Off when the program reaches the stop code');
+  await k.click('.sde-tab[data-key="mist"]', 0.5); await page.locator('#sde-offmode').scrollIntoViewIfNeeded(); await k.pointAt('#sde-offmode'); await k.hold(2.0);
+  await k.caption('Pause the job if a device stops running');
+  await page.locator('#sde-guard').scrollIntoViewIfNeeded(); await k.click('#sde-guard', 0.6); await k.hold(2.0);
+  await page.evaluate(() => document.querySelectorAll('#sde-root *, #c, #c *').forEach((e) => { if (e.scrollTop) e.scrollTop = 0; }));
+  await k.click('.sde-tab[data-key="dust"]', 0.5);
   await k.caption('Test the relay'); await k.click('#sde-test', 2.5); await k.hold(1.4);
   await k.caption('Or use a Wireless I/O board output');
   await k.click('.sde-tab[data-key="air"]', 0.5); await k.click('#sde-via button[data-via="xio"]', 0.6); await k.choose('#sde-xout', '2'); await k.hold(1.6);

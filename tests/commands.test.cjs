@@ -153,6 +153,8 @@ const BOTH = { version: 2, devices: {
 // Saved without it (every earlier version), an address already in use counts as confirmed.
 // Settings as they load: the amps notice counted as confirmed for an address in use, and the 0.10 fields at their defaults (a Shelly).
 const ACK = (s) => Object.assign({}, s, { ackHost: s.host, via: 'shelly', out: 0, ackOut: -1 });
+// A line of the running program, the way ncSender hands it over.
+const JOB = (line, more) => Object.assign({ jobRunning: true, sourceId: 'job', lineNumber: line }, more || {});
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
@@ -578,7 +580,7 @@ test('the switch waits for a controller that takes commands (alarm, pause)', () 
     h.state.machineStatus = 'Run';
     h.send('M3'); h.advance(500); h.answer();
     assert.deepStrictEqual(h.sent, ['M64 P1'], stopped);
-    h.send('M5');
+    h.send('M5', JOB(5)); h.send('M0', JOB(6));   // the program has passed its stop code, and then stands still
     h.state.machineStatus = stopped;
     h.advance(10000); h.answer();
     assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], stopped + ': the extractor is off');
@@ -1865,6 +1867,7 @@ test('the amps notice is remembered per address, and never decides whether a dev
   assert.strictEqual(h.ask().settings.ackHost, '');
   h.ask({ action: 'on' }); h.answer();
   assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'the relay switches all the same');
+  h.ask({ action: 'off' }); h.answer();
   // confirmed
   h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.7', ackHost: '10.0.0.7' }) });
   assert.strictEqual(h.stored.devices.dust.ackHost, '10.0.0.7');
@@ -2114,7 +2117,8 @@ test('a new address starts from nothing: no state, no timer and no "went off" ca
   assert.strictEqual(st.relay.output, true);
   assert.strictEqual(st.watchdog.armed, true);
   assert.strictEqual(st.relay.tempC, 44);
-  // move to another Shelly, whose relay is off
+  // move to another Shelly, whose relay is off; the old one doesn't answer any more
+  h.advance(2000); h.fail();
   h.ask({ action: 'save', settings: Object.assign({}, CFG, { watchdog: true, guard: true, host: '10.0.0.9' }) });
   st = h.ask();
   assert.deepStrictEqual([st.relay.output, st.relay.reachable, st.relay.switching, st.relay.error, st.relay.timer, st.relay.tempC, st.relay.amps, st.limit, st.device],
@@ -2146,7 +2150,7 @@ test('an answer that belongs to an earlier address or an earlier Test is not tak
   assert.strictEqual(h.ask().relay.output, null);
   // what the Shelly is, asked at the old address
   h = boot(CFG);
-  h.ask(); h.answer(true);
+  h.ask(); h.answer(false);
   const info = h.requests.filter((r) => r.url.indexOf('GetDeviceInfo') >= 0)[0];
   h.ask({ action: 'save', settings: Object.assign({}, CFG, { host: '10.0.0.9' }) });
   info.answered = true; info.done({ ok: true, status: 200, body: JSON.stringify(PM_MINI), error: null });
@@ -3078,6 +3082,350 @@ test('update from the window: only Update now installs, and only after asking ab
   const go = code.slice(code.indexOf("el('sdu-upd-go').addEventListener"));
   if (!(go.indexOf('jobBusy()') >= 0 && go.indexOf('jobBusy()') < go.indexOf("/update'"))) throw new Error('the job is asked about before the update');
   if (/window\.(confirm|alert)\(/.test(code)) throw new Error('no browser dialogs');
+});
+
+/* ---------- 0.11: found by the check of 0.10.1 ---------- */
+
+const run = (h, ms, how) => { for (let t = 0; t < ms; t += 500) { h.advance(500); if (how) how(); else h.answer(); } };
+const AUTO_PUMP = (o) => ({ version: 2, devices: { pump: Object.assign({}, CFG, { host: PUMP }, o) } });
+const HAND_PUMP = (o) => AUTO_PUMP(Object.assign({ enabled: false }, o));
+const cutting = (h) => { h.state.machineStatus = 'Run'; h.state.jobStatus = 'running'; };
+
+test('stop code: a hold or an open door near the end of a job never lets go of the work', () => {
+  [['Hold:0', 0], ['Hold:0', 5], ['Door:0', 0], ['Door:0', 5]].forEach(([stands, offDelaySec]) => {
+    const h = boot(AUTO_PUMP({ offDelaySec }), { key: 'pump' });
+    cutting(h); run(h, 1000);
+    h.send('M3 S1000', JOB(3)); run(h, 2000);
+    h.send('M5', JOB(50)); run(h, 3000);                    // sent; the moves before it are still being cut
+    h.state.machineStatus = stands; h.state.jobStatus = 'paused'; run(h, 60000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], stands + ': still on');
+    cutting(h); run(h, 30000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], stands + ': on until the cut is done');
+    h.send('M30', JOB(51)); h.state.jobStatus = 'completed'; h.state.machineStatus = 'Idle'; run(h, 8000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], stands + ': and off after it');
+  });
+});
+
+test('stop code: a pause that the program asks for after its stop code (M0) does switch off', () => {
+  const h = boot(Object.assign({}, CFG, { offDelaySec: 1 }));
+  cutting(h); run(h, 1000); h.send('M3', JOB(3)); run(h, 1000);
+  h.send('M5', JOB(50)); run(h, 1000); h.send('M0', JOB(51));
+  h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 4000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false']);
+});
+
+test('stop code: a job stopped, or lost, during the hold switches off all the same', () => {
+  ['stopped', 'lost'].forEach((how) => {
+    const h = boot(Object.assign({}, CFG, { offDelaySec: 1 }));
+    cutting(h); run(h, 1000); h.send('M3', JOB(3)); run(h, 1000); h.send('M5', JOB(50));
+    h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 5000);
+    if (how === 'stopped') { h.state.jobStatus = 'stopped'; h.state.machineStatus = 'Idle'; } else h.state.connected = false;
+    run(h, 4000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], how);
+  });
+});
+
+test('stop code: a short program that is sent whole before the machine moves stays on until it is cut', () => {
+  [0, 500, 1000].forEach((still) => ['rest', 'now'].forEach((offMode) => {
+    const h = boot(Object.assign({}, CFG, { offDelaySec: 0, offMode })); run(h, 10000);
+    h.state.jobStatus = 'running';
+    h.send('M3 S1', JOB(1)); h.send('G1 X900 F300', JOB(2)); h.send('M5', JOB(3));
+    if (still) run(h, still);
+    h.state.machineStatus = 'Run'; run(h, 120000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], still + ' ms at rest first');
+    h.send('M30', JOB(4)); h.state.jobStatus = 'completed'; h.state.machineStatus = 'Idle'; run(h, 8000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false']);
+  }));
+  // a spin-up at rest for seconds, then the cut: the countdown that had begun is taken back
+  const s = boot(CFG); run(s, 10000); s.state.jobStatus = 'running';
+  s.send('M3 S1', JOB(1)); s.send('G1 X900 F300', JOB(2)); s.send('M5', JOB(3)); run(s, 4000); s.state.machineStatus = 'Run'; run(s, 120000);
+  assert.deepStrictEqual(s.sets(), ['id=0&on=true']);
+});
+
+test('stop code: typed by hand while the machine moves, it waits for the machine, and a hold is not the end', () => {
+  const h = boot(Object.assign({}, CFG, { offDelaySec: 2 }));
+  h.send('M3'); h.answer(); h.state.machineStatus = 'Run'; run(h, 1000);
+  h.send('M5'); run(h, 1000); h.state.machineStatus = 'Hold:0'; run(h, 20000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+  h.state.machineStatus = 'Idle'; run(h, 5000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false']);
+  // sent by a macro: its own next line says the code was reached, a line from anyone else does not
+  ['client', 'macro'].forEach((from) => {
+    const g = boot(Object.assign({}, CFG, { offDelaySec: 0 })); g.send('M3'); g.answer(); g.state.machineStatus = 'Run'; run(g, 1000);
+    g.send('M5', { sourceId: 'macro' }); g.send('M0', { sourceId: from }); g.state.machineStatus = 'Hold:0'; run(g, 5000);
+    assert.strictEqual(g.sets().length, from === 'macro' ? 2 : 1, from);
+  });
+  // a reset ends it, whatever the last status still says
+  const r = boot(Object.assign({}, CFG, { offDelaySec: 0 })); r.send('M3'); r.answer(); r.state.machineStatus = 'Run'; run(r, 1000);
+  r.send('M5'); r.state.machineStatus = 'Hold:0'; run(r, 1000); r.send('\u0018', { sourceId: 'system' }); run(r, 3000);
+  assert.deepStrictEqual(r.sets(), ['id=0&on=true', 'id=0&on=false']);
+});
+
+test('air assist and mist: off when the program reaches the stop code, not when it is sent', () => {
+  [['air', 'M4 S800', 'M5', { laserMode: true }], ['mist', 'M7', 'M9', {}]].forEach(([key, on, off, more]) => {
+    const h = boot({ version: 2, devices: { [key]: { host: DUST, offDelaySec: 2 } } }, { key });
+    assert.strictEqual(h.ask().settings.offMode, 'now');
+    cutting(h); run(h, 1000);
+    h.send(on, JOB(1, more)); for (let n = 2; n < 6; n++) h.send('G1 X' + n * 100 + ' F100', JOB(n, more));
+    h.send(off, JOB(6, more));
+    run(h, 240000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], key + ': four minutes of buffered cutting, still on');
+    assert.strictEqual(h.ask().stopping, true);
+    h.send('M8', { sourceId: 'client' }); h.send('M7.1', JOB(6, more)); run(h, 5000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], key + ': a line from elsewhere, or the same line, proves nothing');
+    h.send('G0 X0', JOB(7, more)); run(h, 1500);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true'], key + ': the seconds afterwards');
+    run(h, 1500);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], key + ': off while the machine moves on');
+  });
+});
+
+test('air assist: a stop code at the very end of the job switches off when the job is over, or the machine rests', () => {
+  ['completed', 'running'].forEach((job) => {
+    const h = boot({ version: 2, devices: { air: { host: DUST, offDelaySec: 0 } } }, { key: 'air' });
+    cutting(h); run(h, 1000); h.send('M4 S800', JOB(1, { laserMode: true })); h.send('M5', JOB(2, { laserMode: true })); run(h, 20000);
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+    h.state.jobStatus = job; if (job === 'running') h.state.machineStatus = 'Idle'; run(h, 3000);   // over: even if the machine is jogged right away
+    assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], job);
+  });
+});
+
+test('guard: a pump that goes off while the job is paused is told at once, and the job is paused again on resume', () => {
+  const h = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+  h.outputs[PUMP] = true; cutting(h); run(h, 5000);
+  h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 3000);
+  h.outputs[PUMP] = false; run(h, 10000);
+  assert.deepStrictEqual(h.notices.map((n) => n.title), ['The vacuum pump went off']);
+  assert.deepStrictEqual(h.sent, [], 'paused already');
+  cutting(h); run(h, 1500);
+  assert.deepStrictEqual(h.sent, ['!'], 'held again within a moment');
+  assert.strictEqual(h.notices[1].title, 'Job paused: the vacuum pump went off');
+  run(h, 60000); assert.strictEqual(h.sent.length, 1); assert.strictEqual(h.notices.length, 2);
+});
+
+test('guard: got running again during the pause, or switched off here, the job just goes on', () => {
+  ['wall', 'window', 'off here'].forEach((how) => {
+    const h = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+    h.outputs[PUMP] = true; cutting(h); run(h, 5000);
+    h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 3000);
+    h.outputs[PUMP] = false; run(h, 5000);
+    if (how === 'wall') h.outputs[PUMP] = true;             // switched on at the wall, and resumed right away
+    else { h.ask({ action: how === 'window' ? 'on' : 'off' }); h.answer(); }
+    cutting(h); run(h, 30000);
+    assert.deepStrictEqual(h.sent, [], how);
+  });
+});
+
+test('guard: a switch-on that fails during a pause, and a Shelly lost during it, are caught on resume too', () => {
+  const h = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+  cutting(h); run(h, 1000); h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 1000);
+  h.ask({ action: 'on' }); run(h, 12000, () => h.fail());
+  assert.deepStrictEqual(h.sent, []); assert.strictEqual(h.notices.length, 2, 'the failure, and that the job needs it');
+  cutting(h); run(h, 2000, () => h.fail());
+  assert.deepStrictEqual(h.sent, ['!']);
+  const g = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+  g.outputs[PUMP] = true; cutting(g); run(g, 5000); g.state.machineStatus = 'Hold:0'; g.state.jobStatus = 'paused'; run(g, 1000);
+  g.outputs[PUMP] = false; run(g, 5000); cutting(g); run(g, 3000, () => g.fail());
+  assert.deepStrictEqual(g.sent, ['!'], 'went off, and now it does not answer either');
+  // the job was stopped instead: nothing is left over for the next one
+  const e = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+  e.outputs[PUMP] = true; cutting(e); run(e, 5000); e.state.machineStatus = 'Hold:0'; e.state.jobStatus = 'paused'; run(e, 1000);
+  e.outputs[PUMP] = false; run(e, 5000); e.state.jobStatus = 'stopped'; e.state.machineStatus = 'Idle'; run(e, 5000); cutting(e); run(e, 20000);
+  assert.deepStrictEqual(e.sent, []);
+});
+
+test('guard: went off in one pause, put right, and off again in the next: told again, also on the board', () => {
+  const x = { version: 2, devices: { mist: { via: 'xio', out: 1, ackOut: 1, enabled: false, guard: true } } };
+  [[boot(HAND_PUMP({ guard: true }), { key: 'pump' }), (h, on) => { h.outputs[PUMP] = on; }], [boot(x, { xio: true, key: 'mist' }), (h, on) => { h.xio.outs[1] = on ? 1 : 0; }]].forEach(([h, put]) => {
+    put(h, true); cutting(h); run(h, 5000);
+    for (let n = 1; n < 3; n++) {
+      h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 1000); put(h, false); run(h, 12000);
+      assert.strictEqual(h.notices.length, n); put(h, true); run(h, 1000); cutting(h); run(h, 5000);
+    }
+    assert.deepStrictEqual(h.sent, []);
+  });
+  // off during the pause, and once here: after a failed switch-on there is one notice about the job, not two
+  const h = boot(HAND_PUMP({ guard: true }), { key: 'pump' }); h.outputs[PUMP] = true; cutting(h); run(h, 5000);
+  h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 1000); h.outputs[PUMP] = false; run(h, 5000);
+  h.ask({ action: 'on' }); run(h, 15000, () => h.fail());
+  assert.strictEqual(h.notices.filter((n) => /The job is paused/.test(n.message)).length, 1);
+});
+
+test('guard: the same on the Wireless I/O board', () => {
+  const x = { version: 2, devices: { mist: { via: 'xio', out: 1, ackOut: 1, enabled: false, guard: true } } };
+  const h = boot(x, { xio: true, key: 'mist' });
+  h.xio.outs[1] = 1; cutting(h); run(h, 2000); h.state.machineStatus = 'Hold:0'; h.state.jobStatus = 'paused'; run(h, 1000);
+  h.xio.outs[1] = 0; run(h, 2000);
+  assert.deepStrictEqual(h.notices.map((n) => n.title), ['The mist coolant went off']);
+  cutting(h); run(h, 1000); assert.deepStrictEqual(h.sent, ['!']);
+});
+
+test('guard: a Shelly that stops answering during a job is told once, and the job goes on', () => {
+  const h = boot(HAND_PUMP({ guard: true }), { key: 'pump' });
+  h.outputs[PUMP] = true; cutting(h); run(h, 5000);
+  run(h, 10000, () => h.fail()); assert.strictEqual(h.notices.length, 0, 'a short gap is nothing');
+  run(h, 600000, () => h.fail());
+  assert.deepStrictEqual(h.notices.map((n) => n.title), ["Check the vacuum pump: it can't be reached"]);
+  assert.deepStrictEqual(h.sent, []);
+  run(h, 10000); run(h, 60000, () => h.fail()); assert.strictEqual(h.notices.length, 2, 'lost again: told again');
+  const q = boot(HAND_PUMP({}), { key: 'pump' }); q.outputs[PUMP] = true; cutting(q); run(q, 5000); run(q, 60000, () => q.fail());
+  assert.strictEqual(q.notices.length, 0, 'not without the guard');
+  const n = boot(HAND_PUMP({ guard: true }), { key: 'pump' }); n.outputs[PUMP] = true; run(n, 5000); run(n, 60000, () => n.fail());
+  assert.strictEqual(n.notices.length, 0, 'not without a job');
+});
+
+test('from the Wireless I/O board to a Shelly while a switch is on its way: the Shelly works at once, and the other way round', () => {
+  const board = { via: 'xio', out: 1, ackOut: 1, host: '', enabled: true, trigger: 'mist', offMode: 'now', offDelaySec: 0 };
+  const shelly = Object.assign({}, CFG, { trigger: 'mist', offMode: 'now', ackHost: DUST });
+  const h = boot({ version: 2, devices: { mist: board } }, { xio: true, key: 'mist' });
+  h.xio.deaf = true; run(h, 1000); h.ask({ action: 'on' }); run(h, 500);
+  assert.strictEqual(h.ask({ action: 'save', settings: shelly }).saveError, null);
+  h.ask({ action: 'on' }); run(h, 1000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']); assert.strictEqual(h.ask().relay.output, true);
+  const g = boot({ version: 2, devices: { mist: shelly } }, { xio: true, key: 'mist' });
+  g.ask({ action: 'on' });                                  // not answered yet
+  assert.strictEqual(g.ask({ action: 'save', settings: board }).saveError, null);
+  g.ask({ action: 'on' }); run(g, 2000); assert.strictEqual(g.ask().relay.output, true); assert.strictEqual(g.xio.outs[1], 1);
+  // board, Shelly, board again, with the Shelly's answer still out: the switch goes to the board at once
+  g.ask({ action: 'off' }); run(g, 2000); g.ask({ action: 'on' }); run(g, 2000); g.xio.outs[1] = 0; run(g, 1000);
+  g.ask({ action: 'save', settings: shelly }); g.ask({ action: 'on' }); g.ask({ action: 'save', settings: board }); const before = g.xioSends().length;
+  g.ask({ action: 'on' }); assert.strictEqual(g.xioSends().length, before + 1);
+});
+
+test('a Check run never switches off a device that runs, whatever it ends with', () => {
+  [['dust', CFG], ['pump', Object.assign({}, CFG, { trigger: 'job' })], ['mist', Object.assign({}, CFG, { trigger: 'mist', offMode: 'now' })]].forEach(([key, s]) => {
+    ['completed', 'stopped', 'alarm', 'reset', 'late'].forEach((end) => {
+      const h = boot({ version: 2, devices: { [key]: s } }, { key });
+      run(h, 1000); h.ask({ action: 'on' }); h.answer(); run(h, 1000);
+      h.state.machineStatus = 'Check'; h.state.jobStatus = 'running'; run(h, 1000);
+      ['M3 S1000', 'M7', 'M9', 'M5', 'M30'].forEach((l, n) => h.send(l, JOB(n + 1)));
+      if (end === 'reset') h.send('\u0018');
+      if (end === 'late') { h.state.machineStatus = 'Idle'; h.advance(500); }   // out of Check a moment before the job is reported over
+      h.state.jobStatus = end === 'completed' ? 'completed' : 'stopped'; if (end === 'alarm') h.state.machineStatus = 'Alarm'; else run(h, 1000);
+      run(h, 500); h.state.machineStatus = 'Idle'; run(h, 20000);
+      assert.deepStrictEqual(h.sets(), ['id=0&on=true'], key + ' ' + end);
+      cutting(h); run(h, 1000); h.state.jobStatus = 'stopped'; h.state.machineStatus = 'Idle'; run(h, 10000);
+      assert.deepStrictEqual(h.sets().slice(-1), ['id=0&on=false'], key + ': a real job after it counts again');
+    });
+  });
+});
+
+test('laser mode: the laser\'s M5 leaves an extractor that was switched on by hand alone', () => {
+  const h = boot(CFG); run(h, 1000); h.ask({ action: 'on' }); h.answer(); run(h, 1000);
+  ['M3 S1', 'M5', 'M30'].forEach((l, n) => h.send(l, JOB(n + 1, { laserMode: true }))); run(h, 20000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true']);
+  h.send('M5'); run(h, 10000);
+  assert.deepStrictEqual(h.sets(), ['id=0&on=true', 'id=0&on=false'], 'the spindle\'s own M5 still stops it');
+  const g = boot(CFG); g.send('M3'); run(g, 1000); g.send('M5', { laserMode: true }); run(g, 10000);
+  assert.deepStrictEqual(g.sets(), ['id=0&on=true', 'id=0&on=false'], 'started by the spindle, then laser mode: not left running');
+  const a = boot({ version: 2, devices: { air: { host: DUST, offDelaySec: 0 } } }, { key: 'air' });
+  run(a, 1000); a.ask({ action: 'on' }); a.answer(); run(a, 500); a.send('M5'); run(a, 5000);
+  assert.deepStrictEqual(a.sets(), ['id=0&on=true'], 'nor does the spindle\'s M5 stop the air');
+});
+
+test('check at job start: a switch-on that is still being tried does not hold up the answer', () => {
+  const h = boot(HAND_PUMP({ needed: 'pause' }), { key: 'pump' }); run(h, 1000);
+  h.ask({ action: 'on' }); run(h, 500, () => h.fail()); cutting(h); run(h, 1000, () => h.fail());
+  assert.deepStrictEqual(h.sent, ['!']); assert.strictEqual(h.notices[h.notices.length - 1].title, "Can't check the vacuum pump");
+  run(h, 60000, () => h.fail()); assert.strictEqual(h.sent.length, 1, 'once');
+  const ok = boot(HAND_PUMP({ needed: 'pause' }), { key: 'pump' }); run(ok, 1000);
+  ok.ask({ action: 'on' }); cutting(ok); ok.advance(500); run(ok, 10000);
+  assert.deepStrictEqual(ok.sent, [], 'a switch-on that is only just on its way is waited for');
+  const off = boot(HAND_PUMP({ needed: 'pause' }), { key: 'pump' }); off.outputs[PUMP] = true; run(off, 3000);
+  off.ask({ action: 'off' }); cutting(off); off.advance(500);
+  assert.deepStrictEqual(off.sent, ['!']); assert.strictEqual(off.notices[0].title, 'The vacuum pump is off', 'being switched off counts as off');
+});
+
+test('M-codes written together are all read, and a switch line does not hide the code beside it', () => {
+  const h = boot({ version: 2, devices: { dust: CFG, pump: Object.assign({}, CFG, { host: PUMP, enabled: false, panelPin: 1 }) } });
+  const m = (line) => Array.from(h.call('mCodes', line));
+  assert.deepStrictEqual([m('M3M8'), m('M9M5'), m('N10M03S1000M08'), m('T1M6'), m('M62.1M5'), m('M5M9M30'), m('m5m9')], [[3, 8], [9, 5], [3, 8], [6], [5], [5, 9, 30], [5, 9]]);
+  h.send('M8M3S1000'); h.answer(); run(h, 1000); assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true']);
+  h.send('M9M5'); run(h, 10000); assert.deepStrictEqual(h.sets(DUST), ['id=0&on=true', 'id=0&on=false']);
+  h.send('M64 P1 M3 S1000'); h.answer();
+  assert.deepStrictEqual([h.sets(PUMP), h.sets(DUST).length], [['id=0&on=true'], 3]);
+});
+
+const updating = (key, o, opts) => {
+  const h = boot({ version: 2, devices: { [key]: Object.assign({}, CFG, { host: PUMP }, o) } }, Object.assign({ key }, opts));
+  h.ver[PUMP] = '1.4.2'; h.offer[PUMP] = '1.5.0'; run(h, 3000); h.ask({ action: 'devices' }); h.answer(); run(h, 1000);
+  h.ask({ action: 'fwupdate' }); h.answer(); h.answer(); run(h, 2000);
+  assert.ok(h.ask().firmware.updating); return h;
+};
+
+test('devices: nothing is switched on while its Shelly updates; it is told once, and a guarded job is paused', () => {
+  let h = updating('pump', { enabled: false }, { outputs: true });
+  h.ask({ action: 'on' }); assert.strictEqual(h.flip('pump', true), false); run(h, 2500);
+  assert.deepStrictEqual(h.sets(), []); assert.strictEqual(h.outs.pump.on, false);
+  assert.deepStrictEqual(h.notices.map((n) => n.title), ["The vacuum pump can't switch on now"]);
+  h.ver[PUMP] = '1.5.0'; run(h, 10000); assert.strictEqual(h.ask().firmware.updating, null);
+  h.ask({ action: 'on' }); run(h, 1000); assert.deepStrictEqual(h.sets(), ['id=0&on=true'], 'and afterwards it can');
+  h = updating('dust', { guard: true, panelPin: 1 });
+  cutting(h); run(h, 1000); for (let n = 1; n < 6; n++) { h.send('M3', JOB(n)); run(h, 1000); }
+  assert.deepStrictEqual(h.sets(), []); assert.deepStrictEqual(h.sent, ['!']); assert.strictEqual(h.notices.length, 2);
+  h.send('M64 P1'); run(h, 2000); assert.ok(h.sent.indexOf('M65 P1') > 0, 'the old kind of switch goes back too: ' + h.sent);
+});
+
+test('Wireless I/O: only a report that came in after a switch confirms it', () => {
+  const x = { version: 2, devices: { mist: { via: 'xio', out: 1, ackOut: 1, offDelaySec: 0, enabled: true } } };
+  const make = (seen) => {
+    const h = boot(x, { xio: true, key: 'mist' }); let at = h.now, text = 'status out0=0 out1=0 out2=0 out3=0';
+    h.sb.pluginContext.dongle.getDevices = () => [{ name: 'xio', connected: true, lastSeenMs: seen ? h.now - at : undefined, lastMessage: text }];
+    h.report = (v) => { text = 'status out0=0 out1=' + v + ' out2=0 out3=0'; at = h.now; }; return h;
+  };
+  let h = make(true); run(h, 500); h.report(1); run(h, 500); assert.strictEqual(h.ask().relay.output, true);
+  h.ask({ action: 'off' }); run(h, 500);
+  h = make(true); run(h, 500); h.ask({ action: 'on' }); run(h, 500); h.ask({ action: 'off' }); run(h, 1500);
+  assert.strictEqual(h.ask().relay.switching, false, 'the old report still says off: that is no answer');
+  h.report(1); run(h, 7000); assert.strictEqual(h.ask().relay.switching, false); assert.ok(h.xioSends().filter((s) => s === 'out 1 0').length >= 2, 'sent again: ' + h.xioSends());
+  h.report(0); run(h, 4000); h.report(0); run(h, 1000); assert.strictEqual(h.ask().relay.switching, null); assert.strictEqual(h.ask().relay.output, false);
+  // an ncSender that does not say when: the board reports every 2 seconds, so 2.5 s later it is in
+  h = make(false); run(h, 500); h.ask({ action: 'on' }); run(h, 500); h.ask({ action: 'off' }); run(h, 1500);
+  assert.strictEqual(h.ask().relay.switching, false); run(h, 2000); assert.strictEqual(h.ask().relay.switching, null);
+});
+
+test('settings: a device that runs keeps its place until it is switched off; one that does not answer can be moved', () => {
+  const h = boot(CFG); h.ask({ action: 'on' }); h.answer(); run(h, 1000);
+  const to = (o) => h.ask({ action: 'save', settings: Object.assign({}, CFG, o) }).saveError;
+  assert.ok(/^Dust extractor: switch it off first/.test(to({ host: '10.0.0.9' })));
+  assert.ok(/switch it off first/.test(to({ channel: 1 })) && /switch it off first/.test(to({ host: '' })));
+  assert.strictEqual(h.ask().settings.host, DUST); assert.strictEqual(to({ offDelaySec: 9 }), null, 'anything else can be changed');
+  run(h, 12000, () => h.fail()); assert.strictEqual(to({ host: '10.0.0.9', offDelaySec: 9 }), null, 'its address changed: the old one is silent');
+  const g = boot({ version: 2, devices: { mist: { via: 'xio', out: 1, ackOut: 1 } } }, { xio: true, key: 'mist' }); g.xio.outs[1] = 1; run(g, 1000);
+  assert.ok(/switch it off first/.test(g.ask({ action: 'save', settings: { via: 'xio', out: 2, ackOut: 2 } }).saveError));
+});
+
+test('a two-channel Shelly: both channels are added up against its limit for the two together, told once', () => {
+  const make = (a, off) => {
+    const h = boot({ version: 2, devices: { dust: Object.assign({}, CFG, { enabled: false }), pump: Object.assign({}, CFG, { channel: 1, enabled: false }) } });
+    h.info[DUST] = { id: 'x', model: 'S3SW-002P16EU', gen: 3, app: 'S2PMG3' }; h.outputs[DUST] = !off; h.power[DUST] = { current: a, apower: 1 }; run(h, 60000); return h;
+  };
+  let h = make(6); assert.strictEqual(h.ask().load, 'ok'); assert.strictEqual(h.notices.length, 0, '12 of 16 A');
+  h = make(7); assert.strictEqual(h.ask().load, 'near'); assert.deepStrictEqual(h.notices.map((n) => n.title), ["The dust extractor and the vacuum pump are close to their Shelly's limit"]);
+  assert.strictEqual(h.notices[0].details['Both channels'], '14 A');
+  h.power[DUST].current = 8.1 + 0.4; run(h, 60000); assert.strictEqual(h.ask().load, 'over', '17 of 16 A, though each channel may carry 10');
+  assert.strictEqual(h.notices.length, 2); assert.ok(/draw more than their Shelly can switch/.test(h.notices[1].title), h.notices[1].title);
+  assert.strictEqual(make(9, true).ask().load, null, 'nothing runs, nothing is judged');
+  h = make(7); const pump = h.call('deviceByKey', 'pump'), dust = h.call('deviceByKey', 'dust');
+  assert.strictEqual(h.call('otherChannel', dust), pump); pump.relay.output = false; assert.strictEqual(h.call('otherChannel', dust), null, 'an idle channel is not added');
+  pump.relay.output = true; pump.relay.amps = null; assert.strictEqual(h.call('otherChannel', dust), null);
+});
+
+test('the window: On is off during an update, and its texts say what the plugin does', () => {
+  assert.ok(/\$\('sde-on'\)\.disabled = !hasHost \|\| !!\(d\.firmware && d\.firmware\.updating\)/.test(UPD_HTML));
+  assert.ok(!/ahead of the cut/.test(UPD_HTML) && /reaches the stop code, plus the seconds above/.test(UPD_HTML));
+});
+
+test('release: the registry entry names this version, and a push never replaces the files of a published version', () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), m = JSON.parse(read('plugin/manifest.json')), e = JSON.parse(read('docs/registry-entry.json'));
+  ['id', 'name', 'version', 'description', 'minAppVersion', 'repository', 'category'].forEach((k) => assert.strictEqual(e[k], m[k], k));
+  assert.deepStrictEqual(e.platforms, m.platforms);
+  const w = read('.github/workflows/release.yml');
+  assert.ok(/if \[ "\$REBUILD" = "true" \]; then\s*\n\s*gh release upload "\$TAG" dist\/\* --clobber/.test(w), 'only a rebuild asked for by hand');
+  assert.strictEqual((w.match(/--clobber/g) || []).length, 1);
+  assert.ok(/REBUILD: \$\{\{ github\.event_name == 'workflow_dispatch' && !inputs\.announce \}\}/.test(w));
+  const notes = read('latest_release.md');
+  assert.ok(notes.startsWith("## What's Changed\n") && !/`|\|---/.test(notes) && notes.trim().endsWith('/v' + m.version + '/docs/window.gif)'));
 });
 
 let failed = 0;

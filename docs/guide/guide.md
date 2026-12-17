@@ -43,7 +43,7 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 
 ## Wireless I/O board for mist coolant and air assist
 
-![The air assist tab: Connected to is switched from Shelly relay to Wireless I/O, OUT3 is picked and the window says the board is linked. Save asks once to confirm it is a low-voltage device, then On switches OUT3 and the state card says Running. The Devices page shows the output instead of a Shelly.](docs/wireless-io.gif)
+![The air assist tab: Connected to is switched from Shelly relay to Wireless I/O, OUT3 is picked and the window says the board is linked. Save asks once to confirm it is a low-voltage device, then On switches OUT3 and the state card says Running. The Devices page shows the output instead of a Shelly.](docs/guide/img/wireless-io.jpg)
 
 - On the **Mist coolant** or **Air assist** tab, set **Connected to** to **Wireless I/O**, pick the output (OUT1 to OUT4) and **Save**. The first time, the plugin asks you to confirm that the device is low voltage.
 - It switches exactly as with a Shelly: mist on at M7 and off at M9 (with the optional wait), air on while the laser runs. The switch on the main screen, the job pause and the check at job start work the same.
@@ -76,7 +76,7 @@ Always on. It only tells you: it never switches a device off and never pauses a 
 All are off until you turn them on.
 
 - **Switch off by itself if ncSender stops:** the Shelly gets a 90-second timer that ncSender keeps renewing. Not offered for the vacuum pump.
-- **Pause the job if it stops running:** a feed hold and a notice if a device doesn't start, or goes off while a job is cutting.
+- **Pause the job if it stops running:** a feed hold and a notice if a device doesn't start, or goes off while a job is cutting. If it goes off while the job is paused, you are told, and the job is paused again when you resume without it. If its Shelly can't be reached for 15 seconds, you are told and the job goes on.
 - **When a job starts:** a notice, or a paused job, if a device you switch yourself is off.
 - **Wait after switching on** (mist coolant only): the job dwells for up to 10 seconds after M7. Never use it on a laser: a pause with the beam on burns the work.
 
@@ -127,7 +127,7 @@ The **Ogemray Smart Relay 25A** is for bigger machines. It is "Powered by Shelly
 | Europe | Plug M Gen3 | 13 A (3000 W) |
 | Italy | Plus Plug IT | 10 A |
 
-![The dust extractor on a Shelly Plus Plug UK: the window shows that it switches up to 13 A, and the load meter goes from 6.2 A to 10.8 A, close to the limit. Then a Shelly Plug US Gen4 is tested and shows 15 A, and a Plug PM Gen3 is tested and the window says it only measures and can't switch a machine](docs/plugs.gif)
+![The dust extractor on a Shelly Plus Plug UK: the window shows that it switches up to 13 A, and the load meter goes from 6.2 A to 10.8 A, close to the limit. Then a Shelly Plug US Gen4 is tested and shows 15 A, and a Plug PM Gen3 is tested and the window says it only measures and can't switch a machine](docs/guide/img/plugs.jpg)
 
 - Shelly gives the watts for heaters and lamps only. A motor draws several times its running amps while it starts, so keep the machine well under the limit. On 120 V, a 1500 W extractor already takes 12.5 A of a 15 A plug.
 - The **Plug PM Gen3** only measures. It has no relay and can't switch a machine.

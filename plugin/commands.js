@@ -19,17 +19,17 @@
  *    come to rest. The sender streams a program ahead of the cut, so the stop
  *    code goes by while the last moves are still being made; waiting for the
  *    machine to rest keeps the device on until they are done. The
- *    "keep running" delay is added on top.
+ *    "keep running" delay is added on top. A feed hold or an open door is not
+ *    rest while those last moves are still to come (see "reached" below).
  *  - Also OFF when a job is stopped, on an alarm, a soft reset, or when the
  *    controller disconnects (each of those stops the spindle without an M5).
  * A device that is not switched automatically is only ever switched by hand.
  *
  * Mist coolant and air assist differ from the extractor in two ways, both
  * settings of any device:
- *  - "offMode: now" switches off as soon as the stop code is sent (plus the
- *    delay) instead of waiting for the machine to rest, so the device can go
- *    off and on between operations. The stop code is sent a little ahead of
- *    the cut, so it can be a moment early: the delay makes up for that.
+ *  - "offMode: now" switches off when the program reaches the stop code (plus
+ *    the delay) instead of waiting for the machine to rest, so the device can
+ *    go off and on between operations.
  *  - "startWaitSec" (the mist coolant device only, on a coolant trigger) adds
  *    a dwell (G4) after the start code, so the mist reaches the cutter before
  *    the cut begins. This is the one place this file adds a line to what is
@@ -83,6 +83,7 @@ var WATCHDOG_SEC = 90;         // the Shelly switches off by itself this long af
 var REARM_MS = 30000;          // how often that timer is renewed
 var GUARD_ATTEMPTS = 3;        // failed switch-ons before a guarded job is paused
 var LOST_MS = 45000;           // out of reach this long: the watchdog is about to switch it off
+var SILENT_MS = 15000;         // a guarded device out of reach this long during a job is reported once
 
 var TRIGGERS = {
   spindle: { on: [3, 4], off: [5, 2, 30], started: 'Spindle started', stopped: 'Spindle stopped' },
@@ -97,6 +98,8 @@ var LOAD_HOLD_MS = 15000;      // ... once it has stayed there this long: a moto
 var XIO_NAME = 'xio';          // the Wireless I/O board, as ncSender's Wireless USB knows it
 var XIO_OUTPUTS = 4;           // OUT1..OUT4
 var XIO_CONFIRM_MS = 4000;     // the board reports its outputs about every 2 s: no report of the switch by then counts as a failed try
+var XIO_REPORT_MS = 2500;      // a switch this long ago is in the board's last report for certain
+var XIO_LAG_MS = 100;          // a report that came in this soon after a switch was on its way before it
 var IDENTIFY_RETRY_MS = 60000; // how soon a Shelly that didn't say what it is is asked again
 
 // The vacuum pump holds the work down: by default nothing but a hand switches it.
@@ -175,13 +178,19 @@ function newDevice(kind) {
     watch: {
       expect: false,       // the device should be running: it was switched on and not switched off here
       tripped: false,      // a job was paused for it already; not again until it is switched on anew
+      missing: null,       // { what, problem }: it stopped while the job was paused; looked at again when the job goes on
+      silentTold: false,   // the operator has been told that it is out of reach
       checkAt: 0           // a job has just started: look at the device's real state first
     },
     // A pending automatic switch-off.
     auto: {
       pendingOff: 0,       // a stop was seen at this time; waiting for the machine to rest
       offAt: 0,            // the machine is at rest; switch off at this time
-      offWhy: ''
+      offWhy: '',
+      source: null,        // who sent the stop code ('job', a macro ...); null when it was not a code
+      line: 0,             // ... and on which line of the program
+      reached: true,       // the controller is past that code: every move before it is done
+      byCode: false        // it was switched on by its start code, not by hand
     },
     // The main-screen switch: what it shows (as far as this file knows) and what it should show.
     panel: {
@@ -208,6 +217,7 @@ var machine = {
   lastJob: '',
   lastStatus: '',
   lastConnected: false,
+  checkRun: false,         // the job now running (or just ended) is a Check run: it cuts nothing
   restSince: 0             // when the machine was first seen at rest; 0 while it moves
 };
 
@@ -329,6 +339,7 @@ function mCodes(line) {
   var m;
   while ((m = re.exec(text)) !== null) {
     if (!m[3]) codes.push(parseInt(m[2], 10));
+    re.lastIndex--;        // "M9M5": the 9 is also what stands before the next M
   }
   return codes;
 }
@@ -457,7 +468,7 @@ function setFromOutput(d, on) {
     if (!isSet(d.cfg) || machineIs(serverState(), 'check')) return false;
     // ncSender takes the output to be as asked once this returns.
     d.out.shown = on;
-    if (on) startDevice(d, 'Switch in ncSender');
+    if (on) { if (!startDevice(d, 'Switch in ncSender')) { d.out.shown = false; return false; } }
     else stopNow(d, 'Switch in ncSender');
     return true;
   } catch (e) {
@@ -527,10 +538,18 @@ function trip(d, what, problem) {
   if (!d.cfg.guard || d.watch.tripped) return;
   var details = where(d);
   if (problem) details.Problem = problem;
+  var st = serverState();
+  if (st && String(st.jobStatus || '') === 'paused' && !machineIs(st, 'check')) {
+    // Paused already: say so now, and look again the moment the job goes on (see goesOn).
+    if (d.watch.missing) return;
+    d.watch.missing = { what: what, problem: problem };
+    note(d, false, 'While the job was paused: ' + what);
+    tell('The ' + d.name + ' ' + what, 'The job is paused. Get it running again before you resume.', details);
+    return;
+  }
   if (!holdJob(d)) {
     // No job running: nothing to pause, nothing to say. A job that is running and could
     // not be paused (the controller took no command) must not go on unnoticed.
-    var st = serverState();
     if (!st || String(st.jobStatus || '') !== 'running' || machineIs(st, 'check')) return;
     d.watch.tripped = true;
     note(d, false, "Couldn't pause the job: " + what);
@@ -540,6 +559,14 @@ function trip(d, what, problem) {
   d.watch.tripped = true;
   note(d, false, 'Job paused: ' + what);
   tell('Job paused: the ' + d.name + ' ' + what, 'Get it running again, then resume the job.', details);
+}
+
+/** The job runs again, and a device that stopped during the pause still isn't running: pause it once more. */
+function stillMissing(d, problem) {
+  var m = d.watch.missing;
+  if (!m || machine.lastJob !== 'running') return;
+  d.watch.missing = null;
+  trip(d, m.what, problem || m.problem);
 }
 
 /** A job has just started and this device, switched by hand, isn't running (or can't be asked). */
@@ -587,6 +614,7 @@ function switchRelay(d, on, why) {
   d.panel.want = on;
   d.watch.expect = on;
   if (on) d.watch.tripped = false;
+  else d.watch.missing = null;   // switched off here: meant to be off
   note(d, on, why);
   log(d.title + ' ' + (on ? 'ON' : 'OFF') + (why ? ': ' + why : ''));
   flush(d, Date.now());
@@ -675,6 +703,7 @@ function poll(d, now) {
         if (!relay.lostSince) relay.lostSince = Date.now();
       }
       if (d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
+      stillMissing(d, problem);
       return;
     }
     var body = parseJson(res.body);
@@ -696,6 +725,7 @@ function poll(d, now) {
       // Switched on somewhere else: from now on it should be running too.
       if (before !== true) d.watch.tripped = false;
       d.watch.expect = true;
+      d.watch.missing = null;
       var t = Date.now();
       if (s.watchdog) { if (!relay.armedAt || t - relay.armedAt >= REARM_MS) arm(d, s, true); }
       else if (relay.armedAt) arm(d, s, false);   // the option was turned off while it runs: take the timer away
@@ -706,7 +736,7 @@ function poll(d, now) {
       // Nothing here switched it off: the Shelly app, a wall switch, its own protection, the watchdog.
       d.watch.expect = false;
       trip(d, 'went off');
-    }
+    } else stillMissing(d);
     if (check) startProblem(d, true);
   });
   if (sent === false) relay.polling = false;
@@ -737,13 +767,12 @@ function xioBoard() {
   if (!api) return null;
   var list = null;
   try { list = api.getDevices(); } catch (e) { list = null; }
-  var board = { linked: false, outs: {}, drawbars: 0, seenMsAgo: null };
+  var board = { linked: false, outs: {}, drawbars: 0 };
   if (!list || typeof list.length !== 'number') return board;
   for (var i = 0; i < list.length; i++) {
     var dev = list[i];
     if (!dev || String(dev.name || '').toLowerCase() !== XIO_NAME) continue;
     board.linked = dev.connected === true;
-    board.seenMsAgo = typeof dev.lastSeenMs === 'number' && dev.lastSeenMs >= 0 ? dev.lastSeenMs : null;
     var text = typeof dev.lastMessage === 'string' ? dev.lastMessage.slice(0, 400) : '';
     var re = /(^|\s)out(\d)=([01])(?=\s|$)/g, m, outs = {}, any = false;
     while ((m = re.exec(text)) !== null) {
@@ -752,7 +781,10 @@ function xioBoard() {
     }
     // ncSender keeps only the board's last line, and an input edge ("in 2 1") has none of this:
     // what the last status said is kept until the next one.
-    if (any) xioSeen.outs = outs;
+    if (any) {
+      xioSeen.outs = outs;
+      xioSeen.at = typeof dev.lastSeenMs === 'number' && dev.lastSeenMs >= 0 ? Date.now() - dev.lastSeenMs : null;
+    }
     var dr = /(^|\s)dr=([0-9a-fA-F]{1,2})(?=\s|$)/.exec(text);
     if (dr) xioSeen.drawbars = parseInt(dr[2], 16) & 15;
     board.outs = xioSeen.outs;
@@ -763,7 +795,12 @@ function xioBoard() {
 }
 
 /** The board's last status: its outputs, and which of them are a drawbar (the tool clamp). Kept between lines without them. */
-var xioSeen = { outs: {}, drawbars: 0 };
+var xioSeen = { outs: {}, drawbars: 0, at: null };  // at: when that status came in; null when ncSender doesn't say
+
+/** The last status was sent after this switch: an older one still shows the outputs as they were before it. */
+function xioFresh(sentAt, now) {
+  return xioSeen.at === null ? now - sentAt >= XIO_REPORT_MS : xioSeen.at >= sentAt + XIO_LAG_MS;
+}
 
 /** Why this output can't be switched from here, or null. */
 function xioProblem(board, n) {
@@ -784,7 +821,7 @@ function xioFlush(d, now) {
   if (relay.busy && relay.sentOn !== on) relay.busy = false;
   // Sent already: confirmed by the board's next status, or a failed try once it is overdue.
   if (relay.busy) {
-    if (board && board.outs[s.out] === on && board.linked) {
+    if (board && board.linked && board.outs[s.out] === on && xioFresh(relay.sentAt, now)) {
       relay.busy = false;
       relay.output = on; relay.known = on; relay.reachable = true; relay.error = null; relay.lostSince = 0;
       relay.target = null;
@@ -840,6 +877,7 @@ function xioPoll(d, now) {
     relay.output = null;
     if (!linked && !relay.lostSince) relay.lostSince = now;
     if (problem && d.watch.checkAt) { d.watch.checkAt = 0; startProblem(d, false, problem); }
+    if (problem) stillMissing(d, problem);
     return;
   }
   var out = board.outs[s.out];
@@ -855,9 +893,11 @@ function xioPoll(d, now) {
   if (out) {
     if (before !== true) d.watch.tripped = false;
     d.watch.expect = true;
+    d.watch.missing = null;
     return;
   }
   if (d.watch.expect) { d.watch.expect = false; trip(d, 'went off'); }
+  else stillMissing(d);
   if (check) startProblem(d, true);
 }
 
@@ -958,6 +998,19 @@ var FAULTS = {
   overvoltage: 'the mains voltage is too high', undervoltage: 'the mains voltage is too low'
 };
 
+function loadLevel(a, limit) { return a >= limit ? 'over' : (a >= limit * NEAR_LIMIT ? 'near' : 'ok'); }
+function loadRank(level) { return level === 'over' ? 2 : (level === 'near' ? 1 : 0); }
+
+/** The device on the other channel of the same Shelly, when it runs and its amps are known. */
+function otherChannel(d) {
+  for (var i = 0; i < devices.length; i++) {
+    var o = devices[i];
+    if (o === d || !o.cfg.host || fwKey(o.cfg.host) !== fwKey(d.cfg.host) || o.cfg.channel === d.cfg.channel) continue;
+    if (o.relay.output === true && o.relay.amps !== null) return o;
+  }
+  return null;
+}
+
 /**
  * What a metering relay says about its load, from one status reading. It only ever tells
  * the operator: nothing is switched and no job is paused here. The Shelly has its own
@@ -993,12 +1046,28 @@ function watchLoad(d, s, body, on) {
   if (relay.peak === null || relay.amps > relay.peak) relay.peak = relay.amps;
   var lim = relay.limit;
   if (!lim) { relay.load = null; return; }
-  var level = relay.amps >= lim.amps ? 'over' : (relay.amps >= lim.amps * NEAR_LIMIT ? 'near' : 'ok');
+  // A two-channel Shelly also has a limit for both channels together.
+  var other = lim.total ? otherChannel(d) : null;
+  var both = other ? relay.amps + other.relay.amps : 0;
+  var level = loadLevel(relay.amps, lim.amps);
+  var byTotal = other && loadRank(loadLevel(both, lim.total)) > loadRank(level);
+  if (byTotal) level = loadLevel(both, lim.total);
   relay.load = level;
   if (level === 'ok') { relay.nearSince = 0; relay.overSince = 0; return; }
   if (!relay.nearSince) relay.nearSince = now;
   if (level === 'over') { if (!relay.overSince) relay.overSince = now; } else relay.overSince = 0;
   var details = { Drawing: amps(relay.amps), 'Relay limit': amps(lim.amps) + (lim.total ? ' on each channel' : ''), Shelly: s.host };
+  if (byTotal) {
+    var say = level === 'over' && relay.overSince && now - relay.overSince >= LOAD_HOLD_MS ? 'over' : (now - relay.nearSince >= LOAD_HOLD_MS ? 'near' : null);
+    if (!say || relay.loadTold === say || relay.loadTold === 'over') return;
+    relay.loadTold = say;
+    other.relay.loadTold = say;      // one notice for the pair
+    details = { 'Both channels': amps(both), 'Limit for both together': amps(lim.total), Shelly: s.host };
+    note(d, true, 'Together with the ' + other.name + ': ' + amps(both) + ' of ' + amps(lim.total));
+    tell('The ' + d.name + ' and the ' + other.name + (say === 'over' ? ' draw more than their Shelly can switch' : " are close to their Shelly's limit"),
+      'Together they draw ' + amps(both) + ' and this Shelly is made for up to ' + amps(lim.total) + ' on both channels together. Give one of them its own relay, or fit a contactor.', details);
+    return;
+  }
   if (relay.overSince && now - relay.overSince >= LOAD_HOLD_MS && relay.loadTold !== 'over') {
     relay.loadTold = 'over';
     note(d, true, 'Drawing ' + amps(relay.amps) + ': more than the relay can switch (' + amps(lim.amps) + ')');
@@ -1014,20 +1083,72 @@ function watchLoad(d, s, body, on) {
 
 /* ---------- on and off ---------- */
 
-function startDevice(d, why) {
+/** Switch on. False when it can't be done now: its Shelly is installing an update, and restarts for it. */
+function startDevice(d, why, byCode) {
+  var u = d.cfg.host ? fwOf(d.cfg.host).updating : null;
+  if (u) {
+    if (u.told && u.told[d.key]) return false;
+    if (!u.told) u.told = {};
+    u.told[d.key] = true;        // once per update, not at every M3
+    note(d, false, 'Not switched on: its Shelly is updating');
+    tell('The ' + d.name + " can't switch on now", 'Its Shelly is installing an update and restarts for it. Wait until the update is done, then switch it on.', where(d));
+    trip(d, "can't switch on", 'Its Shelly is installing an update.');
+    return false;
+  }
   d.auto.pendingOff = 0;
   d.auto.offAt = 0;
+  d.auto.byCode = !!byCode;
   switchRelay(d, true, why);
+  return true;
 }
 
-/** A stop was seen. The relay is switched once the machine has come to rest (see tick). */
-function stopDevice(d, why) {
-  if (d.auto.pendingOff || d.auto.offAt) return;
+/**
+ * A stop was seen. The relay is switched once the machine has come to rest, or, with
+ * "offMode: now", once the program has reached the stop code (see tick).
+ * code: { source, line } of a stop code; left out for a stop that has happened already
+ * (a stopped job, an alarm, a reset, a lost controller).
+ */
+function stopDevice(d, why, code) {
+  var auto = d.auto;
+  // Stopped for good: whatever code was still to be reached never will be.
+  if (!code) auto.reached = true;
+  if (auto.pendingOff || auto.offAt) return;
   if (!believedOn(d)) return;
-  d.auto.offWhy = why;
-  // "now": the stop itself counts, not the machine coming to rest.
-  if (d.cfg.offMode === 'now') d.auto.offAt = Date.now() + d.cfg.offDelaySec * 1000;
-  else d.auto.pendingOff = Date.now();
+  auto.offWhy = why;
+  auto.source = code ? code.source : null;
+  auto.line = code ? code.line : 0;
+  auto.reached = !code;
+  // "now": the stop itself counts, not the machine coming to rest. In a job it counts once it is
+  // reached; a line typed by hand or sent by a macro has no line after it to tell by.
+  if (d.cfg.offMode === 'now' && !(code && code.line > 0)) auto.offAt = Date.now() + d.cfg.offDelaySec * 1000;
+  else auto.pendingOff = Date.now();
+}
+
+/**
+ * ncSender sends the next line of a program only after the controller has answered the one
+ * before it, and a controller answers a stop code (M5, M9) once every move before it is done.
+ * So a later line from the same program says that the stop code has been reached.
+ */
+function passed(list, context) {
+  if (!context) return;
+  for (var i = 0; i < list.length; i++) {
+    var auto = list[i].auto;
+    if (auto.reached || !(auto.pendingOff || auto.offAt) || auto.source !== sourceOf(context)) continue;
+    if (auto.line > 0 && !(lineOf(context) > auto.line)) continue;
+    auto.reached = true;
+  }
+}
+
+function sourceOf(context) { return context && typeof context.sourceId === 'string' ? context.sourceId : ''; }
+/** The line of the running program a command belongs to; 0 for anything else. */
+function lineOf(context) {
+  return sourceOf(context) === 'job' && typeof context.lineNumber === 'number' && context.lineNumber > 0 ? context.lineNumber : 0;
+}
+
+/** Start the "keep running" seconds. */
+function offSoon(d, now) {
+  d.auto.pendingOff = 0;
+  d.auto.offAt = now + d.cfg.offDelaySec * 1000;
 }
 
 /** Switched by hand (the window or the main-screen switch): at once, no waiting for the machine. */
@@ -1053,6 +1174,7 @@ function inspect(commands, context) {
     if (isSet(devices[w].cfg) && (triggerOf(devices[w]) || devices[w].cfg.panelPin >= 0)) watching.push(devices[w]);
   }
   if (!watching.length) return;
+  passed(watching, context);
   for (var i = 0; i < commands.length; i++) {
     var text = commands[i] ? commands[i].command : null;
     if (typeof text !== 'string') continue;
@@ -1064,27 +1186,26 @@ function inspect(commands, context) {
       var line = lines[j];
       var n, d;
       if (line.indexOf(RESET) >= 0) {
+        var checking = machineIs(serverState(), 'check');
         for (n = 0; n < watching.length; n++) {
           // A reset may clear the outputs: say again what the switch should show.
           watching[n].panel.shown = null;
-          if (triggerOf(watching[n])) stopDevice(watching[n], 'Reset');
+          // Out of a Check run: nothing was running, so nothing stops.
+          if (triggerOf(watching[n]) && !checking) stopDevice(watching[n], 'Reset');
         }
         continue;
       }
       var io = pinCommand(line);
       if (io) {
-        var mine = false;
         for (n = 0; n < watching.length; n++) {
           d = watching[n];
           if (d.cfg.panelPin !== io.pin) continue;
-          mine = true;
           if (machineIs(serverState(), 'check')) continue;
           // The command itself moves the switch; nothing more to send to it.
           d.panel.shown = io.on;
           if (io.on) startDevice(d, 'Main-screen switch (M64 P' + io.pin + ')');
           else stopNow(d, 'Main-screen switch (M65 P' + io.pin + ')');
         }
-        if (mine) continue;
       }
       var codes = mCodes(line);
       for (var k = 0; k < codes.length; k++) {
@@ -1093,12 +1214,16 @@ function inspect(commands, context) {
           d = watching[n];
           var trigger = triggerOf(d);
           if (!trigger) continue;
-          if (trigger.on.indexOf(code) >= 0) {
-            // In laser mode M3/M4 fire the laser, not the spindle; a check-mode run cuts nothing.
-            var lasing = !!(context && context.laserMode);
-            if (d.cfg.trigger === 'spindle' && lasing) continue;
-            if (d.cfg.trigger === 'laser' && !lasing) continue;
+          var starts = trigger.on.indexOf(code) >= 0;
+          if (!starts && trigger.off.indexOf(code) < 0) continue;
+          // In laser mode M3/M4/M5 are the laser's, not the spindle's. A device that was started by
+          // its own code is still stopped, should the mode have been changed in between.
+          var lasing = !!(context && context.laserMode);
+          var others = (d.cfg.trigger === 'spindle' && lasing) || (d.cfg.trigger === 'laser' && !lasing);
+          if (others && (starts || !d.auto.byCode)) continue;
+          if (starts) {
             var st = serverState();
+            // A check-mode run cuts nothing.
             if (machineIs(st, 'check')) continue;
             // A line is only ever added to a job when the machine's state could be read:
             // without it there is no telling a check-mode run from a real one.
@@ -1108,9 +1233,9 @@ function inspect(commands, context) {
             if (d.canWait && d.cfg.startWaitSec > 0 && stateKnown && !lasing && !running && (d.cfg.trigger === 'mist' || d.cfg.trigger === 'flood')) {
               wait = Math.max(wait, d.cfg.startWaitSec);
             }
-            startDevice(d, trigger.started + ' (M' + code + ')');
-          } else if (trigger.off.indexOf(code) >= 0) {
-            stopDevice(d, trigger.stopped + ' (M' + code + ')');
+            startDevice(d, trigger.started + ' (M' + code + ')', true);
+          } else if (!machineIs(serverState(), 'check')) {
+            stopDevice(d, trigger.stopped + ' (M' + code + ')', { source: sourceOf(context), line: lineOf(context) });
           }
         }
       }
@@ -1155,6 +1280,21 @@ function onBeforeCommand(commands, context, _settings) {
   return commands;
 }
 
+/**
+ * A guarded device whose Shelly stops answering during a job may have lost its power, and then the
+ * device stands still. It may as well be the WiFi alone, so the job is not paused for it: it is told, once.
+ */
+function silent(d, now, jobOn) {
+  if (!d.relay.lostSince || d.relay.reachable) { d.watch.silentTold = false; return; }
+  if (!d.cfg.guard || d.cfg.watchdog || !d.watch.expect || d.watch.silentTold || !jobOn) return;
+  if (machine.checkRun || d.relay.target !== null || now - d.relay.lostSince < SILENT_MS) return;
+  d.watch.silentTold = true;
+  var details = where(d);
+  if (d.relay.error) details.Problem = d.relay.error;
+  note(d, true, 'Out of reach during a job');
+  tell('Check the ' + d.name + ": it can't be reached", 'It may still be running, or it may have lost its power. The job goes on.', details);
+}
+
 function tick() {
   load();
   var now = Date.now();
@@ -1162,17 +1302,23 @@ function tick() {
   scanTick(now);
   var st = serverState();
   var i, d, s;
+  var held = false;          // a feed hold or an open door: the machine stands still, but its moves are not done
+  var jobOn = false;
   if (st) {
     var status = String(st.machineStatus || '').toLowerCase();
     var job = String(st.jobStatus || '');
     var connected = !!st.connected;
     var moving = connected && (status.indexOf('run') === 0 || status.indexOf('jog') === 0 || status.indexOf('home') === 0);
+    held = connected && (status.indexOf('hold') === 0 || status.indexOf('door') === 0);
+    jobOn = connected && (job === 'running' || job === 'paused');
     if (moving) machine.restSince = 0;
     else if (!machine.restSince) machine.restSince = now;
 
     if (machine.seen) {
       var active = job === 'running' || job === 'paused';
       var wasActive = machine.lastJob === 'running' || machine.lastJob === 'paused';
+      // A Check run is one from its start to the moment after its end.
+      if (active) machine.checkRun = status.indexOf('check') === 0 || (wasActive && machine.checkRun);
       for (i = 0; i < devices.length; i++) {
         d = devices[i];
         s = d.cfg;
@@ -1186,12 +1332,12 @@ function tick() {
         if (!s.enabled || !isSet(s)) continue;
         if (s.trigger === 'job') {
           if (active && !wasActive && status.indexOf('check') !== 0) startDevice(d, 'Job started');
-          if (!active && wasActive) stopDevice(d, 'Job ended');
-        } else if (wasActive && (job === 'stopped' || job === 'error')) {
+          if (!active && wasActive && !machine.checkRun) stopDevice(d, 'Job ended');
+        } else if (wasActive && !machine.checkRun && (job === 'stopped' || job === 'error')) {
           // A stopped job resets the controller: the spindle is off with no M5 sent.
           stopDevice(d, 'Job stopped');
         }
-        if (status.indexOf('alarm') === 0 && machine.lastStatus.indexOf('alarm') !== 0) stopDevice(d, 'Alarm');
+        if (status.indexOf('alarm') === 0 && machine.lastStatus.indexOf('alarm') !== 0 && machine.lastStatus.indexOf('check') !== 0) stopDevice(d, 'Alarm');
         if (!connected && machine.lastConnected) stopDevice(d, 'Controller disconnected');
       }
     }
@@ -1206,9 +1352,15 @@ function tick() {
   watchUpdate(now);
   for (i = 0; i < devices.length; i++) {
     d = devices[i];
-    if (d.auto.pendingOff && machine.restSince && now - machine.restSince >= SETTLE_MS) {
-      d.auto.pendingOff = 0;
-      d.auto.offAt = now + d.cfg.offDelaySec * 1000;
+    var auto = d.auto;
+    // A job that is over has reached every code in it.
+    if (!auto.reached && auto.line > 0 && !jobOn) auto.reached = true;
+    // Moving again, or held, with the stop code still to come: that was no rest after all.
+    if (auto.offAt && !auto.reached && (auto.line > 0 || d.cfg.offMode === 'rest') && (held || !machine.restSince)) { auto.offAt = 0; auto.pendingOff = now; }
+    if (auto.pendingOff) {
+      // At rest since the code was sent: a program that has only just started stands still for a moment too.
+      var rested = machine.restSince && now - Math.max(machine.restSince, auto.pendingOff) >= SETTLE_MS && (auto.reached || !held);
+      if (rested || (d.cfg.offMode === 'now' && auto.reached)) offSoon(d, now);
     }
     if (d.auto.offAt && now >= d.auto.offAt) {
       d.auto.offAt = 0;
@@ -1218,6 +1370,17 @@ function tick() {
     if (d.cfg.watchdog && d.watch.expect && d.relay.lostSince && now - d.relay.lostSince >= LOST_MS) {
       trip(d, "can't be reached", d.relay.error);
     }
+    silent(d, now, jobOn);
+    // The job needs this device, and its switch-on is still being tried (or it is being switched off): say so now.
+    if (d.watch.checkAt && d.relay.target !== null && (d.relay.target === false || d.relay.attempts > 0)) {
+      d.watch.checkAt = 0;
+      startProblem(d, d.relay.target === false, d.relay.target ? d.relay.error : null);
+    }
+    // The job goes on after a pause in which the device stopped: look at it right away.
+    if (d.watch.missing && jobOn && machine.lastJob === 'running') {
+      if (d.relay.target === true && d.relay.attempts > 0) stillMissing(d, d.relay.error);
+      else if (!d.watch.missing.asked) { d.watch.missing.asked = true; d.relay.lastPollAt = 0; }
+    } else if (d.watch.missing && !jobOn) d.watch.missing = null;
     flush(d, now);
     poll(d, now);
     syncPanel(d, now, st);
@@ -1568,6 +1731,12 @@ function testDevice(d, rawHost) {
   if (sent === false) d.test = { state: 'error', host: name, error: "That isn't an IP address or host name.", device: null };
 }
 
+/** Another relay: another address or channel, another output of the board, or from one to the other. */
+function movedTo(old, cfg) {
+  if (old.via !== cfg.via) return true;
+  return cfg.via === 'xio' ? old.out !== cfg.out : (old.host.toLowerCase() !== cfg.host.toLowerCase() || old.channel !== cfg.channel);
+}
+
 /** Save every device's settings: { dust: {...}, pump: {...} }. Returns what is wrong, or null. */
 function saveSettings(raw) {
   var src = raw && typeof raw === 'object' ? raw : {};
@@ -1595,6 +1764,13 @@ function saveSettings(raw) {
       }
     }
   }
+  // A relay that is on would stay on, with nothing here able to switch it off any more.
+  for (i = 0; i < devices.length; i++) {
+    d = devices[i];
+    if (d.relay.output === true && movedTo(d.cfg, next[d.key])) {
+      return d.title + ': switch it off first. At its old place it would keep running, and nothing here could switch it off.';
+    }
+  }
   var ok = false;
   try { ok = pluginContext.storage.set({ version: 2, devices: next }) !== false; } catch (e) { }
   if (!ok) return "The settings couldn't be saved.";
@@ -1602,7 +1778,7 @@ function saveSettings(raw) {
     d = devices[i];
     var old = d.cfg;
     var cfg = next[d.key];
-    var moved = old.host !== cfg.host || old.channel !== cfg.channel || old.via !== cfg.via || old.out !== cfg.out || isSet(old) !== isSet(cfg);
+    var moved = movedTo(old, cfg) || isSet(old) !== isSet(cfg);
     var repinned = old.panelPin !== cfg.panelPin;
     d.cfg = cfg;
     if (moved) {
@@ -1617,12 +1793,17 @@ function saveSettings(raw) {
       d.relay.timer = null;
       d.relay.lostSince = 0;
       d.relay.sentAt = 0;
+      d.relay.sentOn = null;
+      // Nothing answers a switch that was on its way to the board; a Shelly's request still ends by itself.
+      if (old.via === 'xio') d.relay.busy = false;
       // Another address is another relay: what it is and what it carries are asked again.
       d.relay.info = null; d.relay.infoAt = 0; d.relay.limit = null;
       d.relay.powerOn = null; d.relay.powerOnAt = 0;
       clearLoad(d.relay); d.relay.tempC = null; d.relay.tempF = null; d.relay.faults = []; d.relay.faultsTold = '';
       d.watch.expect = false;
       d.watch.tripped = false;
+      d.watch.missing = null;
+      d.watch.silentTold = false;
       d.watch.checkAt = 0;
       d.auto.pendingOff = 0;
       d.auto.offAt = 0;
