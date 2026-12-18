@@ -1,4 +1,5 @@
 ## What's Changed
 
-### Improvements
-- **One button size**: the Close button and the buttons on the Devices page are now the same size as every other button. Close stays at the top right.
+### New Features
+- **Controller output**: any device can now be switched by one of the controller's own outputs (M64 and M65) in place of a Shelly. Set Connected to on the device's tab to Controller output and pick the output. It gives a signal only, for a trigger input such as an iVAC Pro Tool Advantage or the coil of a relay or contactor.
+- **For iVAC Pro systems**: the guide explains how to trigger an iVAC Pro Tool Advantage from the CNC, so the iVAC system starts the collector and opens the CNC gate itself.

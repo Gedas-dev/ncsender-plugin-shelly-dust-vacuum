@@ -152,7 +152,7 @@ const BOTH = { version: 2, devices: {
 // Settings as they come back since 0.7: the address the amps notice was confirmed for rides along.
 // Saved without it (every earlier version), an address already in use counts as confirmed.
 // Settings as they load: the amps notice counted as confirmed for an address in use, and the 0.10 fields at their defaults (a Shelly).
-const ACK = (s) => Object.assign({}, s, { ackHost: s.host, via: 'shelly', out: 0, ackOut: -1 });
+const ACK = (s) => Object.assign({}, s, { ackHost: s.host, via: 'shelly', out: 0, ackOut: -1, pin: 0, ackPin: -1 });
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
@@ -441,8 +441,8 @@ test('the window: save, and a bad address is refused', () => {
   st = h.ask({ action: 'save', settings: { host: 'http://10.0.0.7/', channel: '1', enabled: true, trigger: 'nonsense', offDelaySec: '9999', notify: false } });
   assert.strictEqual(st.saveError, null);
   assert.strictEqual(h.stored.version, 2);
-  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '10.0.0.7', via: 'shelly', out: 0, ackOut: -1 });
-  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1 });
+  assert.deepStrictEqual(h.stored.devices.dust, { host: '10.0.0.7', channel: 1, enabled: true, trigger: 'spindle', offDelaySec: 600, notify: false, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '10.0.0.7', via: 'shelly', out: 0, ackOut: -1, pin: 0, ackPin: -1 });
+  assert.deepStrictEqual(h.stored.devices.pump, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1, pin: 0, ackPin: -1 });
   h.send('M4');
   assert.deepStrictEqual(h.sets(), ['id=1&on=true']);
   assert.ok(/^http:\/\/10\.0\.0\.7\/rpc\//.test(h.requests[h.requests.length - 1].url));
@@ -653,7 +653,7 @@ test('settings saved by 0.1 / 0.2 become the dust extractor; the pump starts emp
   const h = boot(Object.assign({}, CFG, { panelPin: 2 }));
   const all = h.ask().all;
   assert.deepStrictEqual(all.devices.dust.settings, ACK(Object.assign({}, CFG, { panelPin: 2 })));
-  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1 });
+  assert.deepStrictEqual(all.devices.pump.settings, { host: '', channel: 0, enabled: false, trigger: 'spindle', offDelaySec: 5, notify: true, panelPin: -1, watchdog: false, guard: false, needed: 'no', offMode: 'rest', startWaitSec: 0, ackHost: '', via: 'shelly', out: 0, ackOut: -1, pin: 0, ackPin: -1 });
   assert.strictEqual(all.devices.pump.title, 'Vacuum pump');
 });
 
@@ -2372,7 +2372,7 @@ test('the window floats with a small even margin and takes the rest of the scree
 
 test('a new Shelly address is saved only after the amps notice was confirmed', () => {
   const save = WINDOW_SCRIPT.slice(WINDOW_SCRIPT.indexOf("$('sde-save').addEventListener('click'"), WINDOW_SCRIPT.indexOf('function doSave()'));
-  assert.ok(/return xio\(f\) \? f\.ackOut !== f\.out : !!f\.host && f\.host !== f\.ackHost;/.test(save), 'asked for every address, and every board output, that differs from the confirmed one');
+  assert.ok(/return cpin\(f\) \? f\.ackPin !== f\.pin : xio\(f\) \? f\.ackOut !== f\.out : !!f\.host && f\.host !== f\.ackHost;/.test(save), 'asked for every address, every board output and every controller output that differs from the confirmed one');
   assert.ok(/if \(need\.length\) \{\s*asking = need;[^}]*show\('ack'\);[^}]*return;\s*\}\s*doSave\(\);/.test(save), 'the save does not go out while the notice is up');
   assert.ok(/\$\('sde-ack-ok'\)[\s\S]*?if \(xio\(forms\[key\]\)\) forms\[key\]\.ackOut = forms\[key\]\.out; else forms\[key\]\.ackHost = forms\[key\]\.host;[\s\S]*?doSave\(\);/.test(save), 'confirming records the address or the output, then saves');
   const back = save.slice(save.indexOf("$('sde-ack-back')"), save.indexOf("$('sde-ack-ok')"));
@@ -2939,7 +2939,7 @@ test('Wireless I/O: only for the mist coolant and the air assist; the extractor 
   assert.strictEqual(h.stored.devices.dust.via, 'shelly');
   job(h); h.advance(500); h.send('M3'); h.ask({ action: 'on', device: 'pump' }); h.advance(2000);
   assert.deepStrictEqual(h.xio.sends, [], 'nothing reaches the board for them');
-  assert.ok(/id="sde-via-row"/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')) && /\$\('sde-via-row'\)\.hidden = !d\.canBoard;/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')), 'the window only offers it where the plugin allows it');
+  assert.ok(/id="sde-via-row"/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')) && /if \(b\.getAttribute\('data-via'\) === 'xio'\) \{ b\.hidden = !d\.canBoard;/.test(fs.readFileSync(path.join(__dirname, '..', 'plugin', 'config.html'), 'utf8')), 'the window only offers it where the plugin allows it');
 });
 
 test('Wireless I/O: hours of time: told once, nothing piles up, nothing is sent again and again', () => {
@@ -3078,6 +3078,144 @@ test('update from the window: only Update now installs, and only after asking ab
   const go = code.slice(code.indexOf("el('sdu-upd-go').addEventListener"));
   if (!(go.indexOf('jobBusy()') >= 0 && go.indexOf('jobBusy()') < go.indexOf("/update'"))) throw new Error('the job is asked about before the update');
   if (/window\.(confirm|alert)\(/.test(code)) throw new Error('no browser dialogs');
+});
+
+/* ---------- an output of the controller itself (M64 / M65) ---------- */
+
+// A device on controller output P3, the signal-only notice confirmed for it. Any of the four devices can be on one.
+const CPIN = (extra) => Object.assign({}, CFG, { host: '', via: 'pin', pin: 3, ackPin: 3 }, extra || {});
+const CPIN_ONLY = (key, extra) => { K = key; return { version: 2, devices: { [key]: CPIN(extra) } }; };
+const pinSends = (h) => h.sent.filter((c) => /^M6[45] P\d+$/.test(c));
+
+test('controller output: the dust extractor follows the spindle with M64 and M65, and no Shelly is asked', () => {
+  const h = boot(CPIN_ONLY('dust', { offDelaySec: 5, offMode: 'now' }), { key: K });
+  job(h); h.advance(500);
+  h.send('M3 S12000'); h.advance(500);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3']);
+  let st = h.ask();
+  assert.strictEqual(st.relay.output, true); assert.strictEqual(st.relay.reachable, true);
+  h.send('M5'); h.advance(4000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3'], 'the off delay runs first');
+  h.advance(2000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3', 'M65 P3']);
+  assert.strictEqual(h.ask().relay.output, false);
+  assert.deepStrictEqual(h.requests, [], 'no network at all');
+  assert.deepStrictEqual(h.notices.filter((n) => /didn't|couldn't|problem/i.test(n.title)), []);
+});
+
+test('controller output: On and Off by hand, and old settings without the new fields load as a Shelly', () => {
+  const h = boot(CPIN_ONLY('pump', { enabled: false }), { key: K });
+  h.advance(500);
+  h.ask({ action: 'on' }); h.advance(500);
+  h.ask({ action: 'off' }); h.advance(500);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3', 'M65 P3']);
+  const old = boot({ version: 2, devices: { dust: { host: '10.0.0.7', channel: 0, enabled: true, trigger: 'spindle', offDelaySec: 5 } } });
+  const s = old.ask().settings;
+  assert.strictEqual(s.via, 'shelly'); assert.strictEqual(s.host, '10.0.0.7'); assert.strictEqual(s.pin, 0); assert.strictEqual(s.ackPin, -1);
+});
+
+test('controller output: nothing is sent until the signal-only notice was confirmed for that output', () => {
+  const h = boot(CPIN_ONLY('dust', { ackPin: -1 }), { outputs: true, key: K });
+  job(h); h.advance(500);
+  h.send('M3'); h.advance(2000);
+  h.ask({ action: 'on' }); h.advance(500);
+  assert.deepStrictEqual(pinSends(h), []);
+  assert.deepStrictEqual(Object.keys(h.outs), [], 'not listed as a switch in ncSender either');
+  h.ask({ action: 'save', settings: CPIN({ pin: 5, ackPin: 3 }) });
+  h.send('M3'); h.advance(500);
+  assert.deepStrictEqual(pinSends(h), [], 'confirmed for P3, not for P5');
+  h.ask({ action: 'save', settings: CPIN({ pin: 5, ackPin: 5 }) });
+  h.send('M3'); h.advance(500);
+  assert.deepStrictEqual(pinSends(h), ['M64 P5']);
+});
+
+test('controller output: never sent while the machine is disconnected, in alarm, holding or jogging', () => {
+  for (const status of ['Alarm', 'Hold', 'Jog', 'Home', 'Door', 'Check', 'Sleep', '']) {
+    const h = boot(CPIN_ONLY('dust', { enabled: false }), { key: K });
+    h.state.machineStatus = status;
+    h.ask({ action: 'on' }); h.advance(60000);
+    assert.deepStrictEqual(pinSends(h), [], status);
+    assert.strictEqual(h.ask().relay.output === true, false, status + ': not shown as on');
+  }
+  const h = boot(CPIN_ONLY('dust', { enabled: false }), { key: K });
+  h.state.connected = false;
+  h.ask({ action: 'on' }); h.advance(60000);
+  assert.deepStrictEqual(pinSends(h), []);
+  const st = h.ask();
+  assert.strictEqual(st.relay.reachable, false);
+  assert.ok(/isn't connected/.test(st.relay.error), st.relay.error);
+  assert.ok(h.notices.some((n) => /didn't switch on/.test(n.title) && n.details['Controller output'] === 'P3'), JSON.stringify(h.notices));
+});
+
+test('controller output: a short jog or hold only delays the switch; it is sent once the machine is idle again', () => {
+  const h = boot(CPIN_ONLY('dust', { enabled: false }), { key: K });
+  h.state.machineStatus = 'Jog';
+  h.ask({ action: 'on' }); h.advance(5000);
+  assert.deepStrictEqual(pinSends(h), []);
+  assert.deepStrictEqual(h.notices, [], 'no notice for a wait this short');
+  h.state.machineStatus = 'Idle'; h.advance(1000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3'], 'sent once, not once per try');
+  h.advance(60000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3']);
+});
+
+test('controller output: after the machine was away the output counts as off, and is never switched back on by itself', () => {
+  const h = boot(CPIN_ONLY('pump', { enabled: false }), { key: K });
+  h.ask({ action: 'on' }); h.advance(1000);
+  assert.strictEqual(h.ask().relay.output, true);
+  h.state.connected = false; h.advance(20000);
+  assert.strictEqual(h.ask().relay.reachable, false);
+  h.state.connected = true; h.advance(60000);
+  assert.strictEqual(h.ask().relay.output, false, 'the controller restarted: not counted as on');
+  assert.deepStrictEqual(pinSends(h), ['M64 P3'], 'nothing sent again');
+});
+
+test('controller output: two devices, or a device and a main-screen switch, never share an output', () => {
+  const h = boot({ version: 2, devices: { dust: CPIN(), pump: CPIN({ pin: 4, ackPin: 4 }) } });
+  let r = h.ask({ action: 'save', settings: { dust: CPIN(), pump: CPIN() } });
+  assert.ok(/same controller output \(P3\)/.test(r.saveError || r.error || ''), JSON.stringify(r.saveError || r.error));
+  r = h.ask({ action: 'save', settings: { dust: CPIN(), pump: Object.assign({}, CFG, { host: '10.0.0.9', panelPin: 3 }) } });
+  assert.ok(/P3 is used both/.test(r.saveError || r.error || ''), JSON.stringify(r.saveError || r.error));
+  r = h.ask({ action: 'save', settings: { dust: CPIN({ panelPin: 3 }), pump: CPIN({ pin: 4, ackPin: 4 }) } });
+  assert.ok(/P3 is the output that switches it/.test(r.saveError || r.error || ''), JSON.stringify(r.saveError || r.error));
+  assert.strictEqual(h.stored.devices.pump.pin, 4, 'nothing of the refused saves was kept');
+});
+
+test('controller output: nonsense in the new fields is made safe, and a controller output has no Shelly-only options', () => {
+  const s = (raw) => boot().call('sanitize', raw, true, true, null, true, false);
+  assert.deepStrictEqual([s({ via: 'pin', pin: 99 }).pin, s({ via: 'pin', pin: -4 }).pin, s({ via: 'pin', pin: 'x' }).pin, s({ via: 'pin', ackPin: 99 }).ackPin, s({ via: 'pin', ackPin: null }).ackPin], [7, 0, 0, 7, -1]);
+  const p = s({ via: 'pin', host: '10.0.0.7', watchdog: true, pin: 2, ackPin: 2 });
+  assert.deepStrictEqual([p.via, p.host, p.ackHost, p.watchdog], ['pin', '', '', false]);
+  assert.strictEqual(s({ via: 'nonsense' }).via, 'shelly');
+  assert.strictEqual(s({ via: 'xio' }).via, 'shelly', 'the board stays for the devices that may use it');
+  const h = boot();
+  assert.deepStrictEqual([{ via: 'pin', pin: 1, ackPin: -1 }, { via: 'pin', pin: 1, ackPin: 2 }, { via: 'pin', pin: 1, ackPin: 1 }].map((c) => h.call('isSet', c)), [false, false, true]);
+});
+
+test('controller output: with the guard on, an extractor that cannot be switched pauses the job, as with a Shelly', () => {
+  const h = boot(CPIN_ONLY('dust', { guard: true }), { key: K });
+  job(h); h.advance(500);
+  h.state.connected = true; h.state.machineStatus = 'Run';
+  // ncSender stops taking plugin commands: every try fails.
+  h.sb.pluginContext.sendCommand = (c) => { if (/^M6[45]/.test(c)) throw new Error('refused'); h.sent.push(c); };
+  h.send('M3 S12000'); h.advance(30000);
+  assert.deepStrictEqual(pinSends(h), []);
+  assert.ok(h.sent.indexOf('!') >= 0, 'feed hold: ' + JSON.stringify(h.sent));
+});
+
+test('controller output: hours of time: told once, nothing piles up, nothing is sent again and again', () => {
+  const h = boot(CPIN_ONLY('dust', { enabled: false }), { key: K });
+  h.ask({ action: 'on' }); h.advance(1000);
+  for (let i = 0; i < 6 * 3600; i += 30) h.advance(30000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3'], 'on for hours: sent once');
+  assert.deepStrictEqual(h.notices, []);
+  h.state.machineStatus = 'Alarm';
+  h.ask({ action: 'off' });
+  for (let i = 0; i < 6 * 3600; i += 30) h.advance(30000);
+  assert.deepStrictEqual(pinSends(h), ['M64 P3'], 'in alarm for hours: nothing sent');
+  assert.strictEqual(h.notices.length, 1, JSON.stringify(h.notices));
+  assert.ok(/switch off/.test(h.notices[0].title) && /Alarm/.test(h.notices[0].details.Problem), JSON.stringify(h.notices[0]));
+  assert.ok(h.ask().recent.length <= 20);
 });
 
 let failed = 0;
