@@ -346,6 +346,17 @@
           <li>If you are not sure, ask an electrician.</li>
         </ul>
        </div>
+       <div class="sde-ack-part" id="sde-ack-pin" hidden>
+        <h4>A controller output gives a signal only</h4>
+        <p>It is a small low-voltage signal from the controller board. It cannot run a machine, and mains on it destroys the controller and is dangerous.</p>
+        <div class="sde-ack-list" id="sde-ack-pin-list"></div>
+        <ul>
+          <li>Connect only a trigger input (an iVAC Pro Tool Advantage, for example), or the coil of a relay or contactor that the output can drive.</li>
+          <li>Check the output's voltage and current in the controller's manual against what you connect.</li>
+          <li>Make sure nothing else is wired to this output: it is switched on and off with the machine.</li>
+          <li>If you are not sure, ask an electrician.</li>
+        </ul>
+       </div>
        <div class="sde-ack-part" id="sde-ack-low" hidden>
         <h4>The Wireless I/O board is for low voltage only</h4>
         <p>Each output gives 5, 12 or 24 V, as its jumper is set, and about 0.8 A. Mains on the board destroys it and is dangerous.</p>
@@ -435,7 +446,14 @@
           <div class="sde-seg" role="group" id="sde-via" aria-labelledby="sde-via-label">
             <button type="button" data-via="shelly" aria-pressed="true">Shelly relay</button>
             <button type="button" data-via="xio" aria-pressed="false">Wireless I/O</button>
+            <button type="button" data-via="pin" aria-pressed="false">Controller output</button>
           </div>
+        </div>
+        <div id="sde-cpin-box" hidden>
+          <label class="sde-field" for="sde-cpin">Output of the controller</label>
+          <select class="sde-input" id="sde-cpin"></select>
+          <span class="sde-hint sde-xio-state" id="sde-cpin-state"></span>
+          <span class="sde-limit" id="sde-cpin-note"><b>A signal only.</b> A controller output gives a small low-voltage signal: for a trigger input (an iVAC Pro Tool Advantage, for example), or the coil of a relay or contactor. Never connect a machine or mains to it. It is switched with M64 and M65; the controller does not report its outputs, so the window shows what was sent last.</span>
         </div>
         <div id="sde-xio-box" hidden>
           <label class="sde-field" for="sde-xout">Output on the Wireless I/O board</label>
@@ -597,8 +615,10 @@
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
   function copy(v) { return JSON.parse(JSON.stringify(v)); }
   // Set up: a Shelly with an address, or a Wireless I/O output whose low-voltage notice was confirmed (as in commands.js).
-  function isSet(s) { return !!s && (s.via === 'xio' ? s.ackOut === s.out : !!s.host); }
+  function isSet(s) { return !!s && (s.via === 'xio' ? s.ackOut === s.out : s.via === 'pin' ? s.ackPin === s.pin : !!s.host); }
   function xio(s) { return !!s && s.via === 'xio'; }
+  function cpin(s) { return !!s && s.via === 'pin'; }                 // on an output of the controller itself
+  function noShelly(s) { return xio(s) || cpin(s); }
   function outName(n) { return 'OUT' + (n + 1); }
   function words(key) { return WORDS[key] || { switchName: st.devices[key].title, it: 'it' }; }
 
@@ -631,6 +651,8 @@
     $('sde-channel').value = f.channel;
     renderXout();
     $('sde-xout').value = String(f.out);
+    renderCpin();
+    $('sde-cpin').value = String(f.pin);
     $('sde-delay').value = f.offDelaySec;
     $('sde-trigger').value = f.trigger;
     $('sde-offmode').value = f.offMode;
@@ -654,6 +676,8 @@
     f.channel = isFinite(channel) ? Math.min(7, Math.max(0, channel)) : was.channel;
     var out = parseInt($('sde-xout').value, 10);
     f.out = isFinite(out) ? Math.min(3, Math.max(0, out)) : was.out;
+    var cp = parseInt($('sde-cpin').value, 10);
+    f.pin = isFinite(cp) ? Math.min(7, Math.max(0, cp)) : was.pin;
     var pin = parseInt($('sde-pin').value, 10);
     f.panelPin = isFinite(pin) ? pin : -1;
   }
@@ -705,6 +729,7 @@
     for (var i = 0; i < st.order.length; i++) {
       var other = st.order[i];
       if (other !== key && forms[other].panelPin === pin) return 'the ' + st.devices[other].title.toLowerCase();
+      if (cpin(forms[other]) && forms[other].pin === pin) return 'the ' + st.devices[other].title.toLowerCase() + ' (it is switched by this output)';
     }
     return null;
   }
@@ -770,7 +795,7 @@
       $('sde-sw-show').setAttribute('aria-checked', mine.show ? 'true' : 'false');
       $('sde-sw-hold').setAttribute('aria-checked', mine.hold ? 'true' : 'false');
       if (!mine.show) msg = 'Turn this on for an On / Off switch for ' + w.it + ' on the main screen and the pendant. No controller output is used.';
-      else if (!hasHost) msg = xio(f) ? 'The switch appears once the output is saved.' : 'The switch appears once this Shelly\'s address is saved.';
+      else if (!hasHost) msg = noShelly(f) ? 'The switch appears once the output is saved.' : 'The switch appears once this Shelly\'s address is saved.';
       else if (!same(mine, was)) msg = 'Press Save to ' + (was.show ? 'change the switch.' : 'put the switch on the main screen.');
       else { c += ' good'; msg = 'On the main screen as “' + was.name + '”. It switches ' + w.it + ' and shows when it runs. No controller output is used.'; }
       text($('sde-sw-hold-out'), cur === 'pump'
@@ -822,7 +847,7 @@
     if (!isSet(d.settings)) return { dot: '', head: 'Not set up yet', on: false, off: false, pending: false };
     if (r.switching === true) return { dot: ' busy', head: 'Switching on…', on: true, off: false, pending: true };
     if (r.switching === false) return { dot: ' busy', head: 'Switching off…', on: false, off: true, pending: true };
-    if (r.reachable === false) return { dot: ' bad', head: xio(d.settings) ? "Can't reach the board" : "Can't reach the Shelly", on: false, off: false, pending: false };
+    if (r.reachable === false) return { dot: ' bad', head: cpin(d.settings) ? 'Machine not connected' : xio(d.settings) ? "Can't reach the board" : "Can't reach the Shelly", on: false, off: false, pending: false };
     if (r.output === true) return { dot: ' on', head: 'Running', on: true, off: false, pending: false };
     if (r.output === false) return { dot: '', head: 'Off', on: false, off: true, pending: false };
     return { dot: ' busy', head: 'Checking…', on: false, off: false, pending: false };
@@ -953,7 +978,8 @@
     if (!set.length) return { kind: 'warn', text: 'Not set up yet', key: st.order[0], page: 'settings' };
     for (var i = 0; i < set.length; i++) {
       var d = st.devices[set[i]], r = d.relay;
-      if (r.reachable === false) return { kind: 'bad', text: d.title + (xio(d.settings) ? ": can't reach the Wireless I/O board" : ": can't reach the Shelly"), key: set[i], page: 'settings' };
+      if (r.reachable === false) return { kind: 'bad', text: d.title + (cpin(d.settings) ? ": the machine isn't connected" : xio(d.settings) ? ": can't reach the Wireless I/O board" : ": can't reach the Shelly"), key: set[i], page: 'settings' };
+      if (cpin(d.settings) && r.error) return { kind: 'bad', text: d.title + ': P' + d.settings.pin + ' is not switched', key: set[i], page: 'settings' };
       if (xio(d.settings) && r.error) return { kind: 'bad', text: d.title + ': ' + outName(d.settings.out) + ' is not switched', key: set[i], page: 'settings' };
       if (r.faults && r.faults.length) return { kind: 'bad', text: d.title + ': the Shelly reports a fault', key: set[i], page: 'settings' };
       if (r.load === 'over') return { kind: 'bad', text: d.title + ': over its amps', key: set[i], page: 'settings' };
@@ -965,7 +991,7 @@
       var f = st.devices[set[j]].firmware;
       if (f && f.latest && !f.updating) return { kind: '', text: 'Firmware update for the ' + st.devices[set[j]].title.toLowerCase(), key: set[j], page: 'devices' };
     }
-    var allShelly = set.every(function (k) { return !xio(st.devices[k].settings); });
+    var allShelly = set.every(function (k) { return !noShelly(st.devices[k].settings); });
     return { kind: 'ok', text: set.length === 1 ? 'All good' : 'All ' + set.length + (allShelly ? ' Shellys answer' : ' devices answer'), key: null, page: null };
   }
   var sumGo = null;
@@ -1016,16 +1042,29 @@
   /** Connected to a Shelly or to the Wireless I/O board: the fields of the one chosen. */
   function renderVia(d, f) {
     var x = st.xio || { available: false };
-    var onBoard = xio(f);
+    var onBoard = xio(f), onPin = cpin(f);
     // Only the mist coolant and the air assist can be on the board: the extractor and the pump are mains machines.
-    $('sde-via-row').hidden = !d.canBoard;
+    // A controller output is offered for every device: it only carries a signal (a trigger input, a contactor's coil).
+    $('sde-via-row').hidden = false;
     Array.prototype.forEach.call($('sde-via').querySelectorAll('button'), function (b) {
       b.setAttribute('aria-pressed', b.getAttribute('data-via') === f.via ? 'true' : 'false');
       // An ncSender without the Wireless USB API can't switch the board: only offered when already chosen.
-      if (b.getAttribute('data-via') === 'xio') { b.disabled = !x.available && !onBoard; b.title = b.disabled ? 'Needs a newer ncSender' : ''; }
+      if (b.getAttribute('data-via') === 'xio') { b.hidden = !d.canBoard; b.disabled = !x.available && !onBoard; b.title = b.disabled ? 'Needs a newer ncSender' : ''; }
     });
-    $('sde-shelly-box').hidden = onBoard;
+    $('sde-shelly-box').hidden = onBoard || onPin;
     $('sde-xio-box').hidden = !onBoard;
+    $('sde-cpin-box').hidden = !onPin;
+    if (onPin) {
+      renderCpin();
+      if ($('sde-cpin').value !== String(f.pin)) $('sde-cpin').value = String(f.pin);
+      var by = pinTakenBy(f.pin, cur), pc = 'sde-hint sde-xio-state', pm;
+      if (by) { pc += ' bad'; pm = 'P' + f.pin + ' is used by ' + by + '. Pick another output.'; }
+      else if (!st.machine) { pc += ' bad'; pm = "The machine isn't connected: the output is switched once it is."; }
+      else { pc += ' good'; pm = 'P' + f.pin + ' is switched with M64 P' + f.pin + ' (on) and M65 P' + f.pin + ' (off).' + (f.ackPin !== f.pin ? ' Save to use it: you are asked once to confirm what is connected to it.' : ''); }
+      cls($('sde-cpin-state'), pc);
+      text($('sde-cpin-state'), pm);
+      return;
+    }
     if (!onBoard) return;
     renderXout();
     if ($('sde-xout').value !== String(f.out)) $('sde-xout').value = String(f.out);
@@ -1059,10 +1098,30 @@
     html($('sde-xout'), markup);
   }
 
+  // Who else has this controller output: ncSender or another plugin, a main-screen switch here, or another device here.
+  function pinTakenBy(n, key) {
+    if (ports.taken[n]) return ports.taken[n];
+    for (var i = 0; i < st.order.length; i++) {
+      var k = st.order[i];
+      if (forms[k].panelPin === n) return 'the main-screen switch of the ' + st.devices[k].title.toLowerCase();
+      if (k !== key && cpin(forms[k]) && forms[k].pin === n) return 'the ' + st.devices[k].title.toLowerCase();
+    }
+    return null;
+  }
+  /** P0..P7, with the ones taken elsewhere marked and not offered. */
+  function renderCpin() {
+    var markup = '';
+    for (var n = 0; n < 8; n++) {
+      var by = pinTakenBy(n, cur);
+      markup += '<option value="' + n + '"' + (by && n !== forms[cur].pin ? ' disabled' : '') + '>Output P' + n + ' (M64 P' + n + ')' + esc(by ? ' · used by ' + by : '') + '</option>';
+    }
+    html($('sde-cpin'), markup);
+  }
+
   function renderGuide(d) {
     var f = forms[cur], hasHost = isSet(d.settings);
-    $('sde-guide').hidden = hasHost || xio(f);
-    if (hasHost || xio(f)) return;
+    $('sde-guide').hidden = hasHost || noShelly(f);
+    if (hasHost || noShelly(f)) return;
     text($('sde-guide-title'), 'Set up the ' + d.title.toLowerCase());
     var typed = !!f.host, tested = typed && !!tested_ok();
     cls($('sde-g1'), typed ? 'done' : '');
@@ -1082,7 +1141,7 @@
     renderGuide(d);
 
     var sub = last ? last.why + ' · ' + ago(last.t) : '';
-    if (!hasHost) sub = xio(f) ? "Pick the board's output below, then Save." : "Enter this Shelly's address below, then Save.";
+    if (!hasHost) sub = cpin(f) ? "Pick the controller's output below, then Save." : xio(f) ? "Pick the board's output below, then Save." : "Enter this Shelly's address below, then Save.";
     else if (r.switching === null && (r.reachable === false || r.output === null)) sub = '';
     else if (r.switching === null && r.output === true) {
       if (d.offInSec !== null) sub = 'Switches off in ' + d.offInSec + ' s';
@@ -1136,7 +1195,7 @@
     // Safety. The watchdog is not offered for a device that must not stop by a timer (the pump).
     var wd = d.watchdog || { sec: 90, armed: false, renewedSecAgo: null };
     // ... nor on the Wireless I/O board, which has no timer of its own.
-    $('sde-watchdog-row').hidden = $('sde-watchdog-out').hidden = !d.canTimer || xio(f);
+    $('sde-watchdog-row').hidden = $('sde-watchdog-out').hidden = !d.canTimer || noShelly(f);
     $('sde-watchdog').setAttribute('aria-checked', f.watchdog ? 'true' : 'false');
     var wmsg = 'The Shelly gets a ' + wd.sec + '-second timer that ncSender keeps renewing while ' + w.it + ' runs. If ncSender or its computer stops, ' + w.it + ' switches off by itself within ' + wd.sec + ' seconds.';
     var wc = 'sde-hint';
@@ -1221,6 +1280,7 @@
     var key = cur, d = st.devices[key], r = d.relay, f = fwOf(key), dev = d.device, hasHost = !!d.settings.host;
     var s = stateOf(key);
     text($('sde-dtitle'), d.title);
+    if (cpin(d.settings)) { renderPinDevice(d, r, s); return; }
     if (xio(d.settings)) { renderBoardDevice(d, r, s); return; }
     $('sde-fw-check').hidden = false;
 
@@ -1314,6 +1374,28 @@
       : 'Open Settings, choose ' + d.title.toLowerCase() + ', pick its output and Save.');
   }
 
+  /** A device on a controller output: no Shelly and no board, only a signal the controller is told to switch. */
+  function renderPinDevice(d, r, s) {
+    var on = isSet(d.settings), name = 'P' + d.settings.pin;
+    var conn = !on ? ['Not set up', 'off'] : r.reachable === true ? ['Machine connected', 'ok'] : r.reachable === false ? ['Machine not connected', 'warn'] : ['Checking…', 'off'];
+    html($('sde-chips'), '<span class="sde-chip ' + conn[1] + '">' + conn[0] + '</span><span class="sde-chip">Controller output · ' + name + '</span>');
+    $('sde-fw-go').hidden = true;
+    $('sde-fw-confirm').hidden = true;
+    $('sde-fw-run').hidden = true;
+    $('sde-fw-check').hidden = true;
+    html($('sde-tiles'), tile('Connection', conn[0], on ? 'Through the controller' : 'Set it up under Settings', conn[1] === 'ok' ? 'ok' : (conn[1] === 'warn' ? 'bad' : 'off')) +
+      tile('Output', name, 'A signal only', '') +
+      tile('State', !on || r.reachable === false ? '—' : s.head, 'As sent last', s.on && !s.pending ? 'ok' : 'off'));
+    html($('sde-fw-grid'), field('Switched with', 'M64 ' + name + ' (on), M65 ' + name + ' (off)'));
+    cls($('sde-fw-note'), 'sde-note');
+    text($('sde-fw-note'), 'There is nothing to update here: the output belongs to the controller.');
+    html($('sde-dev-grid'), field('Connected to', 'Controller output') + field('Output', name) +
+      field('Carries', 'A low-voltage signal') + field('State shown', 'What was sent last'));
+    cls($('sde-dev-note'), 'sde-note');
+    text($('sde-dev-note'), on ? 'For a trigger input or the coil of a relay or contactor only. The controller does not report its outputs, and after the machine was disconnected the output counts as off.'
+      : 'Open Settings, choose ' + d.title.toLowerCase() + ', pick its output and Save.');
+  }
+
   /** While a Shelly updates, and right after: a ring with the time it has taken, and the steps. */
   function renderRun(key, d, f) {
     var el = $('sde-fw-run');
@@ -1385,11 +1467,14 @@
 
   /** The amps notice: every device whose address is new since it was last confirmed. */
   function renderAck() {
-    var amps = asking.filter(function (key) { return !xio(forms[key]); }), low = asking.filter(function (key) { return xio(forms[key]); });
+    var amps = asking.filter(function (key) { return !noShelly(forms[key]); }), low = asking.filter(function (key) { return xio(forms[key]); }), sig = asking.filter(function (key) { return cpin(forms[key]); });
     $('sde-ack-amps').hidden = !amps.length;
     $('sde-ack-low').hidden = !low.length;
-    text($('sde-ack-ok'), low.length && amps.length ? 'I have checked both: save' : low.length ? 'It is a low-voltage device: save' : 'I have checked the amps: save');
-    text($('sde-ack-hint'), low.length && !amps.length ? 'Asked once for each output you pick.' : "Asked once for each new Shelly address or output. The relays and their limits are listed in the plugin's README on GitHub.");
+    $('sde-ack-pin').hidden = !sig.length;
+    html($('sde-ack-pin-list'), sig.map(function (key) { return '<div><b>' + esc(st.devices[key].title) + '</b> · Controller output P' + forms[key].pin + '</div>'; }).join(''));
+    var kinds = (amps.length ? 1 : 0) + (low.length ? 1 : 0) + (sig.length ? 1 : 0);
+    text($('sde-ack-ok'), kinds > 1 ? 'I have checked all of it: save' : sig.length ? 'Only a signal is connected: save' : low.length ? 'It is a low-voltage device: save' : 'I have checked the amps: save');
+    text($('sde-ack-hint'), (low.length || sig.length) && !amps.length ? 'Asked once for each output you pick.' : "Asked once for each new Shelly address or output. The relays and their limits are listed in the plugin's README on GitHub.");
     html($('sde-ack-low-list'), low.map(function (key) {
       return '<div><b>' + esc(st.devices[key].title) + '</b> · Wireless I/O ' + outName(forms[key].out) + '</div>';
     }).join(''));
@@ -1473,10 +1558,14 @@
       var key = st.order[i], pin = forms[key].panelPin;
       if (pin >= 0 && ports.taken[pin]) { saveError = st.devices[key].title + ': P' + pin + ' is used by ' + ports.taken[pin] + '. Pick another output for the switch.'; render(); return; }
     }
+    for (var c = 0; c < st.order.length; c++) {
+      var ck = st.order[c], taken = cpin(forms[ck]) ? pinTakenBy(forms[ck].pin, ck) : null;
+      if (taken) { saveError = st.devices[ck].title + ': P' + forms[ck].pin + ' is used by ' + taken + '. Pick another controller output.'; render(); return; }
+    }
     // A new Shelly address: the amps notice comes first, once. A new board output: the low-voltage notice.
     var need = st.order.filter(function (key) {
       var f = forms[key];
-      return xio(f) ? f.ackOut !== f.out : !!f.host && f.host !== f.ackHost;
+      return cpin(f) ? f.ackPin !== f.pin : xio(f) ? f.ackOut !== f.out : !!f.host && f.host !== f.ackHost;
     });
     if (need.length) {
       asking = need; saveError = null; renderAck(); show('ack');
@@ -1524,18 +1613,25 @@
       for (var n = 0; n < 4; n++) if (freeOut(n)) { forms[cur].out = n; break; }
     }
     // Back to a Shelly: the address it had, if any, comes back in the field.
+    // Onto a controller output: start on a free one.
+    if (forms[cur].via === 'pin' && pinTakenBy(forms[cur].pin, cur)) {
+      for (var p = 0; p < 8; p++) if (!pinTakenBy(p, cur)) { forms[cur].pin = p; break; }
+    }
+    if (forms[cur].via !== 'pin') forms[cur].pin = saved[cur].pin;   // an output only looked at is not a change
+    if (forms[cur].via !== 'xio') forms[cur].out = saved[cur].out;
+    // Back to a Shelly: the address it had, if any, comes back in the field.
     if (forms[cur].via === 'shelly') {
       if (!forms[cur].host && saved[cur].host) { forms[cur].host = saved[cur].host; $('sde-host').value = saved[cur].host; }
-      forms[cur].out = saved[cur].out;      // a board output only looked at is not a change
     }
     saveError = null; findOpen = false;
     render();
   });
   $('sde-xout').addEventListener('change', function () { if (forms) { read(); saveError = null; render(); } });
+  $('sde-cpin').addEventListener('change', function () { if (forms) { read(); saveError = null; render(); } });
   $('sde-ack-back').addEventListener('click', function () { asking = null; render(); });
   $('sde-ack-ok').addEventListener('click', function () {
     if (!asking || !forms) return;
-    asking.forEach(function (key) { if (xio(forms[key])) forms[key].ackOut = forms[key].out; else forms[key].ackHost = forms[key].host; });
+    asking.forEach(function (key) { if (cpin(forms[key])) forms[key].ackPin = forms[key].pin; else if (xio(forms[key])) forms[key].ackOut = forms[key].out; else forms[key].ackHost = forms[key].host; });
     asking = null;
     show('main');
     doSave();

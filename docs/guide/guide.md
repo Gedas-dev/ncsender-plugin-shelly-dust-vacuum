@@ -52,6 +52,20 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a **du
 - An output the Pneumatic ATC uses for its tool clamp is never offered and never switched. An output that another device in this plugin uses is not offered either.
 - The board has no timer of its own, so **Switch off by itself if ncSender stops** is not available on it. Its firmware is updated by ncSender under Accessories.
 
+## Controller output, for an iVAC system or a contactor
+
+Any of the four devices can be switched by one of the controller's own outputs (P0 to P7) in place of a Shelly. A controller output gives **a signal only**: a small low-voltage signal for a trigger input, or for the coil of a relay or contactor. It cannot run a machine, and mains must never be connected to it.
+
+- On the device's tab, set **Connected to** to **Controller output**, pick the output and **Save**. The window asks once to confirm what is connected to it. Outputs that ncSender, another plugin or another device here already uses are not offered.
+- The plugin switches it with `M64 P<n>` (on) and `M65 P<n>` (off), by the same rules as a Shelly: with the spindle, with M7 or M8, by hand, with the off delay and the start wait.
+- It is sent only while the machine is connected and idle or running a job. During a jog or a hold it waits a few seconds for the machine; in an alarm it is not sent, and you are told.
+- The controller does not report its outputs, so the window shows what was sent last. After the machine was disconnected the output counts as off, and it is never switched back on by itself.
+
+**With an iVAC Pro system.** Do not put a relay on the dust collector itself: it would work against the iVAC switch. Give the CNC its own iVAC Pro Tool Advantage, set to the tool number of the CNC's blast gate, and trigger that. Its external trigger takes a 5 V signal through iVAC's patch cable (5 V on the tip of the plug, ground on the sleeve). When it is triggered the iVAC system does what it does for any tool: the collector starts and the CNC gate opens.
+
+- Check in the controller's manual what your output gives. If it is not a 5 V signal, let the output switch a small relay, and let the relay's contact switch the 5 V of the patch cable.
+- Follow iVAC's user guide for the Tool Advantage and the patch cable kit.
+
 ## Update from the plugin window
 
 ![The plugin window with a bar under the top: version 0.10.0 is ready, What's new shows the release notes, and Update now installs it. Then it says to close the window and open it again.](docs/update.gif)
