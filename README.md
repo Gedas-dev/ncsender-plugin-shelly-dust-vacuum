@@ -2,7 +2,7 @@
 
 # Shelly Dust & Vacuum for ncSender
 
-**Version 0.12.0-beta.1** · [Download](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest) · **[Setup and use guide (PDF)](docs/Shelly-Dust-Vacuum-Guide.pdf)**
+**Version 0.12.0-beta.2** · [Download](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest) · **[Setup and use guide (PDF)](docs/Shelly-Dust-Vacuum-Guide.pdf)**
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a dust extractor, a vacuum pump, mist coolant and a laser's air assist through Shelly relays on your network.
 
@@ -14,7 +14,8 @@ An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a dust
 - **Vacuum pump:** only you switch it, so it never lets go of the work on its own.
 - **Mist coolant:** on at M7, off at M9.
 - **Air assist:** on while the laser runs, or on M8.
-- **Controller output instead of a Shelly:** any device can be switched by one of the controller's own outputs (M64 / M65), for a trigger input such as an iVAC Pro Tool Advantage, or a contactor's coil.
+- **Controller output instead of a Shelly:** any device can be switched by one of the controller's own outputs (M64 / M65), for a trigger input or a contactor's coil.
+- **iVAC Pro systems:** a Shelly 1 on WiFi triggers an iVAC Pro Tool Advantage. See the [iVAC guide (PDF)](docs/iVAC-WiFi-Guide.pdf) and its [animation](docs/ivac/README.md).
 - **A switch on ncSender's main screen** for each, showing the Shelly's real state.
 - **Guards the job:** if you want, a job is paused when a device it needs is off or stops running.
 - **Amps check:** shows what your relay can switch, and on a metering relay the live current against that limit.

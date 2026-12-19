@@ -3062,6 +3062,19 @@ const UPD_CASES = [
 ];
 const UPD_HTML = require('fs').readFileSync(require('path').join(__dirname, '..', 'plugin', 'config.html'), 'utf8');
 UPD_CASES.forEach(([name, fn]) => test('update from the window: ' + name, () => fn(updWorld(UPD_HTML, 'sdu', 'sde-close'), (c, what) => { if (!c) throw new Error(what || 'condition is false'); })));
+test('iVAC over WiFi: the picture has the Shelly 1 Gen3 terminals in the order on the device, 12 V on 12V and L, the 5 V wire on I and O', () => {
+  const { fig } = require('./demo/ivac-fig.cjs');
+  const svg = fig({});
+  const order = ['O', 'I', 'SW', '12V', 'L', 'N'].map((l) => { const m = new RegExp('<text x="(\\d+)" y="393"[^>]*>' + l + '</text>').exec(svg); assert.ok(m, 'terminal ' + l); return +m[1]; });
+  assert.deepStrictEqual(order.slice().sort((a, b) => a - b), order, 'left to right: O, I, SW, 12V, L, N');
+  assert.ok(order[2] - order[1] > order[1] - order[0], 'the gap between I and SW');
+  const end = (id) => { const m = new RegExp('id="' + id + '" d="[^"]*?(\\d+)V328"').exec(svg); assert.ok(m, 'wire ' + id); return +m[1]; };
+  assert.strictEqual(end('w-plus'), order[3], 'plus ends on 12V'); assert.strictEqual(end('w-minus'), order[4], 'minus ends on L');
+  assert.strictEqual(end('w-in'), order[1], 'the USB side ends on I'); assert.strictEqual(end('w-out'), order[0], 'the plug side ends on O');
+  assert.ok(!/id="w-gnd" d="[^"]*V328/.test(svg), 'the ground wire does not go to the Shelly');
+  assert.ok(!/#(3fbf6f|2e9e5b|1fb89a|22c55e|10b981)/i.test(svg + fig({ theme: 'light', on: true })), 'no green in the picture');
+});
+
 test('README and guide: the README is short and links the guide, and the guide (PDF) was built for this version', () => {
   const fsG = require('fs'), pathG = require('path'), root = pathG.join(__dirname, '..');
   const version = JSON.parse(fsG.readFileSync(pathG.join(root, 'plugin', 'manifest.json'), 'utf8')).version;
@@ -3071,7 +3084,11 @@ test('README and guide: the README is short and links the guide, and the guide (
   assert.strictEqual((readme.match(/!\[[^\]]*\]\([^)]*\.gif/g) || []).length, 1, 'one animation in the README');
   const pdf = fsG.readFileSync(pathG.join(root, 'docs', 'Shelly-Dust-Vacuum-Guide.pdf')).toString('latin1');
   assert.ok(pdf.slice(0, 5) === '%PDF-' && pdf.includes(' ' + version + ': setup and use)'), 'the PDF was built for version ' + version + ' (python3 docs/guide/build.py)');
-  const everything = readme + fsG.readFileSync(pathG.join(root, 'docs', 'guide', 'guide.md'), 'utf8') + fsG.readFileSync(pathG.join(root, 'latest_release.md'), 'utf8');
+  const ivac = fsG.readFileSync(pathG.join(root, 'docs', 'iVAC-WiFi-Guide.pdf')).toString('latin1');
+  assert.ok(ivac.slice(0, 5) === '%PDF-' && ivac.includes('plugin ' + version + ': wiring and setup)'), 'the iVAC guide was built for version ' + version + ' (node docs/ivac/build.mjs)');
+  assert.ok(readme.includes('(docs/iVAC-WiFi-Guide.pdf)') && fsG.readFileSync(pathG.join(root, '.github', 'workflows', 'release.yml'), 'utf8').includes('docs/iVAC-WiFi-Guide.pdf dist/'), 'the iVAC guide is linked and goes into the release');
+  const everything = readme + fsG.readFileSync(pathG.join(root, 'docs', 'guide', 'guide.md'), 'utf8') + fsG.readFileSync(pathG.join(root, 'latest_release.md'), 'utf8')
+    + fsG.readFileSync(pathG.join(root, 'docs', 'ivac', 'guide.html'), 'utf8') + fsG.readFileSync(pathG.join(root, 'docs', 'ivac', 'README.md'), 'utf8');
   assert.ok(!/tested in simulation|simulated ncSender|not (yet )?(been )?run on a real/i.test(everything), 'no test-status notes in what users read');
 });
 

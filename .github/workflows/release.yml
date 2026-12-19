@@ -69,7 +69,7 @@ jobs:
           cp -r plugin/. "tmp/$ID/"
           (cd tmp && zip -r "../dist/${ID}_${TAG}.zip" "$ID")
           ls -lh dist/
-          cp docs/Shelly-Dust-Vacuum-Guide.pdf dist/
+          cp docs/Shelly-Dust-Vacuum-Guide.pdf docs/iVAC-WiFi-Guide.pdf dist/
 
       - name: Create or update release
         id: release

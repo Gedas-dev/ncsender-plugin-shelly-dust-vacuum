@@ -66,6 +66,21 @@ Any of the four devices can be switched by one of the controller's own outputs (
 - Check in the controller's manual what your output gives. If it is not a 5 V signal, let the output switch a small relay, and let the relay's contact switch the 5 V of the patch cable.
 - Follow iVAC's user guide for the Tool Advantage and the patch cable kit.
 
+## iVAC Pro over WiFi, with a Shelly 1
+
+The simplest way to trigger the Tool Advantage needs no wire to the controller: a Shelly 1 Gen3 (or Gen4) on your WiFi switches the 5 V wire of iVAC's patch cable.
+
+![A Shelly 1 Gen3 between the iVAC patch cable and the Tool Advantage, terminals in the order on the device: the 12 V adapter's plus on 12V and its minus on L, the 5 V wire from the USB side on I, the 5 V wire to the tip of the plug on O, the ground wire joined straight through. SW and N are not used. WiFi links the Shelly to ncSender, and the iVAC radio links the Tool Advantage to the Pro Switch and the CNC gate.](docs/ivac-wiring.png)
+
+- Use a **Shelly 1**, not a 1PM, a Mini or a plug: only the Shelly 1 has a contact that is separate from its own power.
+- Power it from a **12 V DC adapter**: plus on **12V**, minus on **L**, which is the ground on 12 V. Everything then stays low voltage.
+- Cut the patch cable once. The 5 V wire (the one to the plug's tip) from the USB side goes to **I**, the one to the plug goes to **O**. Join the ground wire straight through.
+- Set the Tool Advantage's mode switch to **OFF/EXT** and give it the tool number of the CNC's blast gate.
+- In the plugin it is an ordinary Shelly: **Find**, **Use**, **Save** on the Dust extractor tab. Set **Keep running afterwards** to 10 seconds or more, because iVAC asks for 6 seconds between two changes.
+- In the Shelly's own settings, set the output to stay **off** after a power cut.
+
+Every step, with the checks to make with a meter, is in the **[iVAC guide (PDF)](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/blob/main/docs/iVAC-WiFi-Guide.pdf)**.
+
 ## Update from the plugin window
 
 ![The plugin window with a bar under the top: version 0.10.0 is ready, What's new shows the release notes, and Update now installs it. Then it says to close the window and open it again.](docs/update.gif)

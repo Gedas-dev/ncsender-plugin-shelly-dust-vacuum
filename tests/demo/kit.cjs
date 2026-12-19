@@ -7,7 +7,7 @@ const ACCENT = '#4090f7';
 function kit(page, opt) {
   opt = opt || {};
   const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-'));
-  const frames = []; let n = 0;
+  const frames = opt.frames || []; let n = 0;   // opt.frames: one list shared by recordings of several pages
   const sleep = (ms) => page.waitForTimeout(ms);
   async function snap(seconds) { const f = path.join(TMP, 'f' + String(n++).padStart(4, '0') + '.png'); await page.screenshot({ path: f }); frames.push([f, seconds || 0.12]); }
   const hold = (seconds) => snap(seconds);
@@ -47,6 +47,6 @@ function kit(page, opt) {
     console.log(path.basename(out) + ': ' + frames.length + ' frames, ' + frames.reduce((a, f) => a + f[1], 0).toFixed(1) + ' s, ' + (fs.statSync(out).size / 1e6).toFixed(2) + ' MB');
     fs.rmSync(TMP, { recursive: true, force: true });
   }
-  return { setup, snap, hold, watch, caption, pointAt, click, choose, gif, sleep };
+  return { setup, snap, hold, watch, caption, pointAt, click, choose, gif, sleep, frames };
 }
 module.exports = { kit, ACCENT };
