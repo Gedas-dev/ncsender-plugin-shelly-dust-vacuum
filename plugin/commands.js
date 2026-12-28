@@ -636,7 +636,11 @@ function flush(d, now) {
     relay.epoch++;
     // The address was changed while this was on its way: the answer is another device's.
     var current = d.cfg;
-    if (current.host !== s.host || current.channel !== s.channel) { flush(d, Date.now()); return; }
+    if (current.host !== s.host || current.channel !== s.channel) {
+      if (on && !problemOf(res, s.host, 'was_on')) leftOn(d, s);
+      flush(d, Date.now());
+      return;
+    }
     var problem = problemOf(res, s.host, 'was_on');
     if (!problem) {
       // On from off, or off: what it carried before says nothing about now. (A second "on" while it runs changes nothing.)
@@ -673,6 +677,20 @@ function flush(d, now) {
     relay.target = null;
     relay.error = 'The Shelly address is not valid.';
   }
+}
+
+/**
+ * A switch-on reached its relay after the settings had moved on to another one: that relay runs now and no
+ * device here can switch it off. Nothing is switched for the operator (it may be a vacuum pump holding the
+ * work): it is said. Not when another device has taken that relay over.
+ */
+function leftOn(d, s) {
+  for (var i = 0; i < devices.length; i++) {
+    var c = devices[i].cfg;
+    if (c.host && c.host.toLowerCase() === s.host.toLowerCase() && c.channel === s.channel) return;
+  }
+  note(d, true, 'Its earlier relay (' + s.host + ') was still switched on');
+  tell('The earlier relay of the ' + d.name + ' is on', 'It was switched on just as the settings changed, and nothing here can switch it off any more. Switch it off in the Shelly app or on its own page.', { Shelly: s.host });
 }
 
 /** Read a relay's real state, so the window shows a switch made elsewhere (the Shelly app, a wall switch). */

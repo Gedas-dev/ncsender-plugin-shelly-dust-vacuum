@@ -2133,6 +2133,26 @@ test('a new address starts from nothing: no state, no timer and no "went off" ca
   assert.deepStrictEqual(h.sets('10.0.0.9'), [], 'and the new relay is not switched on its own');
 });
 
+test('a relay that was still switched on at the earlier address is named, never switched; not when it failed, or when another device has it', () => {
+  const at = (action, body, settings) => {
+    const h = boot(CFG);
+    h.ask({ action }); const set = h.requests.filter((r) => r.url.indexOf('Switch.Set') >= 0).pop(); const n = h.notices.length, sets = h.sets().length;
+    const err = h.ask({ action: 'save', settings: settings || Object.assign({}, CFG, { host: '10.0.0.9' }) }).saveError;
+    set.answered = true; set.done(body); run(h, 1000);
+    return { err, told: h.notices.slice(n).filter((x) => /earlier relay/.test(x.title)), sets: h.sets().length - sets };
+  };
+  const good = { ok: true, status: 200, body: '{"was_on":false}', error: null };
+  const a = at('on', good);
+  assert.strictEqual(a.err, null); assert.strictEqual(a.told.length, 1); assert.strictEqual(a.told[0].details.Shelly, '192.168.1.50'); assert.strictEqual(a.sets, 0, 'nothing is switched for the operator');
+  assert.strictEqual(at('on', { ok: false, status: 0, body: '', error: 'timeout' }).told.length, 0);
+  // the mist coolant takes over the relay the extractor had
+  const h = boot({ version: 2, devices: { dust: CFG } });
+  h.ask({ action: 'on' }); const set = h.requests.filter((r) => r.url.indexOf('Switch.Set') >= 0).pop();
+  assert.strictEqual(h.ask({ action: 'save', settings: { dust: Object.assign({}, CFG, { host: '10.0.0.9' }), mist: Object.assign({}, CFG, { trigger: 'mist' }) } }).saveError, null);
+  set.answered = true; set.done(good); run(h, 1000);
+  assert.strictEqual(h.notices.filter((x) => /earlier relay/.test(x.title)).length, 0);
+});
+
 test('an answer that belongs to an earlier address or an earlier Test is not taken for the current one', () => {
   // a switch on its way while the address changes
   let h = boot(CFG);

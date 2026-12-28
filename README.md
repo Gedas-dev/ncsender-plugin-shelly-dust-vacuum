@@ -2,7 +2,7 @@
 
 # Shelly Dust & Vacuum for ncSender
 
-**Version 0.11.0** · [Download](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest) · **[Setup and use guide (PDF)](docs/Shelly-Dust-Vacuum-Guide.pdf)**
+**Version 0.11.1** · [Download](https://github.com/Gedas-dev/ncsender-plugin-shelly-dust-vacuum/releases/latest) · **[Setup and use guide (PDF)](docs/Shelly-Dust-Vacuum-Guide.pdf)**
 
 An [ncSender](https://github.com/siganberg/ncSender) plugin that switches a dust extractor, a vacuum pump, mist coolant and a laser's air assist through Shelly relays on your network.
 
